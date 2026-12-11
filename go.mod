@@ -6,7 +6,7 @@ toolchain go1.27.5
 
 require (
 	github.com/goccy/go-yaml v1.19.2
-	golang.org/x/net v0.63.0
+	golang.org/x/net v0.64.0
 	golang.org/x/term v0.48.0
 )
 
