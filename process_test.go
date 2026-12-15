@@ -465,35 +465,45 @@ func TestBinaryStart(t *testing.T) {
 	})
 
 	t.Run("args are passed to the process", func(t *testing.T) {
-		// given: a config with explicit process arguments
+		// given: a config with process arguments and env vars split across repeated options
 		port := nextPort()
 		binary := testastic.BuildBinary(t, "./testdata/testservice")
 
 		proc := binary.Start(t,
 			testastic.HTTPCheck(port, "/health"),
 			testastic.WithPort(port),
-			testastic.WithArgs("--mode=test", "--feature=alpha"),
+			testastic.WithArgs("--mode=test"),
+			testastic.WithArgs("--feature=alpha"),
 			testastic.WithEnv(fmt.Sprintf("PORT=%d", port)),
+			testastic.WithEnv("TESTASTIC_TEST_VALUE=appended-env"),
 			testastic.WithReadyTimeout(10*time.Second),
 		)
 
-		// when: querying the process for its arguments
+		// when: querying the process for its arguments and env
 		resp := doGet(t, proc.URL()+"/args")
 		defer resp.Body.Close() //nolint:errcheck // test cleanup
 
 		body, err := io.ReadAll(resp.Body)
-		testastic.NoError(t, err)
+		testastic.RequireNoError(t, err)
 
-		// then: the process reports the passed arguments
+		// then: the process receives all appended arguments and environment variables
 		testastic.Equal(t, http.StatusOK, resp.StatusCode)
 		testastic.AssertJSON(t, "testdata/json/process_args.json", body)
+
+		envResp := doGet(t, proc.URL()+"/env")
+		defer envResp.Body.Close() //nolint:errcheck // test cleanup
+
+		envBody, err := io.ReadAll(envResp.Body)
+		testastic.RequireNoError(t, err)
+		testastic.Contains(t, string(envBody), "appended-env")
 	})
 
 	t.Run("build args are passed to go build", func(t *testing.T) {
-		// given: a config with build-time ldflags
+		// given: a config with build-time ldflags split across repeated WithBuildArgs options
 		port := nextPort()
 		binary := testastic.BuildBinary(t, "./testdata/testservice",
-			testastic.WithBuildArgs("-ldflags", "-X main.buildStamp=custom-build-stamp"),
+			testastic.WithBuildArgs("-ldflags"),
+			testastic.WithBuildArgs("-X main.buildStamp=custom-build-stamp"),
 		)
 
 		proc := binary.Start(t,

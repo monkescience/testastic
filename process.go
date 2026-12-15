@@ -116,17 +116,17 @@ type processConfig struct {
 type argsOption struct{ args []string }
 
 func (o argsOption) applyProcess(c *processConfig) {
-	c.args = o.args
+	c.args = append(c.args, o.args...)
 }
 
 type envOption struct{ env []string }
 
 func (o envOption) applyProcess(c *processConfig) {
-	c.env = o.env
+	c.env = append(c.env, o.env...)
 }
 
 func (o envOption) applyRun(c *runConfig) {
-	c.env = o.env
+	c.env = append(c.env, o.env...)
 }
 
 type portOption struct{ port int }
@@ -162,7 +162,7 @@ func (o coverDirOption) applyProcess(c *processConfig) {
 type buildArgsOption struct{ args []string }
 
 func (o buildArgsOption) applyBuild(c *buildConfig) {
-	c.buildArgs = o.args
+	c.buildArgs = append(c.buildArgs, o.args...)
 }
 
 type workDirOption struct{ dir string }
@@ -179,15 +179,16 @@ func (o workDirOption) applyRun(c *runConfig) {
 	c.workDir = o.dir
 }
 
-// WithArgs sets command-line arguments passed to the binary.
+// WithArgs appends command-line arguments passed to the binary.
+// Repeated calls append arguments in order.
 func WithArgs(args ...string) ProcessOption {
 	return argsOption{args: args}
 }
 
-// WithEnv sets additional environment variables in "KEY=VALUE" format for
-// [Binary.Start] and [Binary.RunWithOptions]. These are appended to the
-// current process environment. GOCOVERDIR is set automatically and must not be
-// included here.
+// WithEnv appends additional environment variables in "KEY=VALUE" format for
+// [Binary.Start] and [Binary.RunWithOptions]. Repeated calls append values in
+// order after the current process environment. GOCOVERDIR is set automatically
+// and must not be included here.
 func WithEnv(env ...string) EnvOption {
 	return envOption{env: env}
 }
@@ -226,9 +227,9 @@ func WithCoverDir(dir string) ProcessOption {
 	return coverDirOption{dir: dir}
 }
 
-// WithBuildArgs sets additional arguments passed to `go build`
-// (e.g., "-ldflags", "-tags"). The flags -cover and -o are always added
-// automatically.
+// WithBuildArgs appends additional arguments passed to `go build`
+// (e.g., "-ldflags", "-tags"). Repeated calls append arguments in order.
+// The flags -cover and -o are always added automatically.
 func WithBuildArgs(args ...string) BuildOption {
 	return buildArgsOption{args: args}
 }

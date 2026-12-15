@@ -95,6 +95,24 @@ func TestBinaryRun(t *testing.T) {
 		testastic.Equal(t, "env success value", result.Stdout)
 	})
 
+	t.Run("appends multiple WithEnv options", func(t *testing.T) {
+		// given: two separate WithEnv options setting distinct variables
+		envOpts := []testastic.RunOption{
+			testastic.WithEnv("BINARY_FIRST=kept"),
+			testastic.WithEnv("BINARY_SECOND=also-set"),
+		}
+
+		// when: running the CLI and reading both variables
+		first := testCLI.RunWithOptions(t, []string{"env", "BINARY_FIRST"}, envOpts...)
+		second := testCLI.RunWithOptions(t, []string{"env", "BINARY_SECOND"}, envOpts...)
+
+		// then: both WithEnv options are preserved in order
+		testastic.Equal(t, 0, first.ExitCode)
+		testastic.Equal(t, "kept", first.Stdout)
+		testastic.Equal(t, 0, second.ExitCode)
+		testastic.Equal(t, "also-set", second.Stdout)
+	})
+
 	t.Run("uses the build work dir by default", func(t *testing.T) {
 		// given: a CLI command that prints its working directory
 		repoRoot, err := os.Getwd()
