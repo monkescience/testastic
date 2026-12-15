@@ -87,7 +87,7 @@ func TestBinaryRun(t *testing.T) {
 
 		// when: running with a per-invocation environment override
 		result := testCLI.RunWithOptions(t, []string{"env", "BINARY_TEST_VALUE"},
-			testastic.WithRunEnv("BINARY_TEST_VALUE=env success value"),
+			testastic.WithEnv("BINARY_TEST_VALUE=env success value"),
 		)
 
 		// then: the process sees the configured environment variable
@@ -108,6 +108,28 @@ func TestBinaryRun(t *testing.T) {
 		testastic.Equal(t, repoRoot, result.Stdout)
 	})
 
+	t.Run("empty WithWorkDir falls back to the binary build work dir", func(t *testing.T) {
+		// given: a binary built with a custom working directory
+		workDir := filepath.Join(".", "testdata")
+		expectedDir, err := filepath.Abs(workDir)
+		testastic.RequireNoError(t, err)
+
+		expectedInfo, err := os.Stat(expectedDir)
+		testastic.RequireNoError(t, err)
+
+		binary := testastic.BuildBinary(t, "./testcli", testastic.WithWorkDir(workDir))
+
+		// when: running with WithWorkDir("")
+		result := binary.RunWithOptions(t, []string{"cwd"}, testastic.WithWorkDir(""))
+
+		// then: it falls back to the binary build work dir rather than clearing it
+		testastic.Equal(t, 0, result.ExitCode)
+
+		actualInfo, err := os.Stat(result.Stdout)
+		testastic.RequireNoError(t, err)
+		testastic.True(t, os.SameFile(expectedInfo, actualInfo))
+	})
+
 	t.Run("overrides the work dir per run", func(t *testing.T) {
 		// given: a CLI command and a custom working directory
 		customDir := t.TempDir()
@@ -115,7 +137,7 @@ func TestBinaryRun(t *testing.T) {
 		testastic.NoError(t, err)
 
 		// when: running with an explicit work dir override
-		result := testCLI.RunWithOptions(t, []string{"cwd"}, testastic.WithRunWorkDir(customDir))
+		result := testCLI.RunWithOptions(t, []string{"cwd"}, testastic.WithWorkDir(customDir))
 
 		// then: the command runs from the requested directory
 		testastic.Equal(t, 0, result.ExitCode)
@@ -171,13 +193,13 @@ func TestBinaryRun(t *testing.T) {
 
 		// when: running with a forbidden env key
 		runExpectingFatal(func() {
-			testCLI.RunWithOptions(mt, []string{"stdout", "ignored"}, testastic.WithRunEnv("GOCOVERDIR=/tmp/cover"))
+			testCLI.RunWithOptions(mt, []string{"stdout", "ignored"}, testastic.WithEnv("GOCOVERDIR=/tmp/cover"))
 		})
 
 		// then: the test fails with a validation error
 		fatal, msg := mt.result()
 		testastic.True(t, fatal)
-		testastic.Contains(t, msg, "must not include GOCOVERDIR")
+		testastic.Contains(t, msg, "WithEnv must not include GOCOVERDIR")
 	})
 }
 

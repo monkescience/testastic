@@ -2,11 +2,13 @@ package testastic_test
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -307,5 +309,32 @@ func TestNilOptionsIgnoredAcrossAllFamilies(t *testing.T) {
 			testastic.Eventually(t, func() bool { return true }, 50*time.Millisecond, nilEventuallyOpt)
 			testastic.Equal(t, 1, 1, nilAssertOpt)
 		})
+	})
+
+	t.Run("BuildOption, ProcessOption, and RunOption ignore nil", func(t *testing.T) {
+		t.Parallel()
+
+		// given: nil options for BuildBinary, Binary.Start, and Binary.RunWithOptions
+		var (
+			nilBuildOpt   testastic.BuildOption
+			nilProcessOpt testastic.ProcessOption
+			nilRunOpt     testastic.RunOption
+		)
+
+		// when: invoking BuildBinary, RunWithOptions, and Start with nil options
+		binary := testastic.BuildBinary(t, "./testdata/testcli", nilBuildOpt)
+		res := binary.RunWithOptions(t, []string{"stdout", "ok"}, nilRunOpt)
+
+		proc := binary.Start(t,
+			testastic.ReadyCheckFunc(func(context.Context) bool { return true }),
+			nilProcessOpt,
+			testastic.WithArgs("sleep", "2s"),
+			testastic.WithShutdownTimeout(100*time.Millisecond),
+		)
+		proc.Stop()
+
+		// then: all succeed without panicking
+		testastic.Equal(t, 0, res.ExitCode)
+		testastic.Equal(t, "ok", strings.TrimSpace(res.Stdout))
 	})
 }

@@ -65,17 +65,31 @@ func HTTPCheck(port int, path string) ReadyChecker {
 }
 
 // BuildOption configures optional behavior for [BuildBinary] and
-// [BuildBinaryMain]. Use the provided option constructors (such as
-// [WithBuildArgs] and [WithWorkDir]) to create options.
+// [BuildBinaryMain]. Use [WithBuildArgs] or [WithWorkDir] to create options.
 type BuildOption interface {
 	applyBuild(cfg *buildConfig)
 }
 
-// ProcessOption configures optional behavior for [Binary.Start]. Use the
-// provided option constructors (such as [WithPort] and [WithEnv]) to create
-// options.
+// ProcessOption configures optional behavior for [Binary.Start]. Use
+// [WithArgs], [WithEnv], [WithPort], [WithReadyTimeout], [WithReadyInterval],
+// [WithShutdownTimeout], [WithCoverDir], or [WithWorkDir] to create options.
 type ProcessOption interface {
 	applyProcess(cfg *processConfig)
+}
+
+// EnvOption configures environment variables for [Binary.Start] and
+// [Binary.RunWithOptions].
+type EnvOption interface {
+	ProcessOption
+	RunOption
+}
+
+// WorkDirOption configures the working directory for [BuildBinary],
+// [BuildBinaryMain], [Binary.Start], and [Binary.RunWithOptions].
+type WorkDirOption interface {
+	BuildOption
+	ProcessOption
+	RunOption
 }
 
 // buildConfig holds configuration for `go build`.
@@ -108,6 +122,10 @@ func (o argsOption) applyProcess(c *processConfig) {
 type envOption struct{ env []string }
 
 func (o envOption) applyProcess(c *processConfig) {
+	c.env = o.env
+}
+
+func (o envOption) applyRun(c *runConfig) {
 	c.env = o.env
 }
 
@@ -157,15 +175,20 @@ func (o workDirOption) applyProcess(c *processConfig) {
 	c.workDir = o.dir
 }
 
+func (o workDirOption) applyRun(c *runConfig) {
+	c.workDir = o.dir
+}
+
 // WithArgs sets command-line arguments passed to the binary.
 func WithArgs(args ...string) ProcessOption {
 	return argsOption{args: args}
 }
 
-// WithEnv sets additional environment variables in "KEY=VALUE" format.
-// These are appended to the current process environment.
-// GOCOVERDIR is set automatically and must not be included here.
-func WithEnv(env ...string) ProcessOption {
+// WithEnv sets additional environment variables in "KEY=VALUE" format for
+// [Binary.Start] and [Binary.RunWithOptions]. These are appended to the
+// current process environment. GOCOVERDIR is set automatically and must not be
+// included here.
+func WithEnv(env ...string) EnvOption {
 	return envOption{env: env}
 }
 
@@ -210,13 +233,11 @@ func WithBuildArgs(args ...string) BuildOption {
 	return buildArgsOption{args: args}
 }
 
-// WithWorkDir sets the working directory for `go build` and [Binary.Start].
+// WithWorkDir sets the working directory for [BuildBinary],
+// [BuildBinaryMain], [Binary.Start], and [Binary.RunWithOptions].
 // Default: the directory containing the test file (detected via
 // runtime.Caller).
-func WithWorkDir(dir string) interface {
-	BuildOption
-	ProcessOption
-} {
+func WithWorkDir(dir string) WorkDirOption {
 	return workDirOption{dir: dir}
 }
 
@@ -237,8 +258,11 @@ type Process struct {
 
 func newProcessConfig(opts []ProcessOption) *processConfig {
 	cfg := &processConfig{}
+
 	for _, opt := range opts {
-		opt.applyProcess(cfg)
+		if opt != nil {
+			opt.applyProcess(cfg)
+		}
 	}
 
 	return cfg
@@ -246,8 +270,11 @@ func newProcessConfig(opts []ProcessOption) *processConfig {
 
 func newBuildConfig(opts []BuildOption) *buildConfig {
 	cfg := &buildConfig{}
+
 	for _, opt := range opts {
-		opt.applyBuild(cfg)
+		if opt != nil {
+			opt.applyBuild(cfg)
+		}
 	}
 
 	return cfg

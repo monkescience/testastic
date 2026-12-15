@@ -305,14 +305,14 @@ func TestMain(m *testing.M) {
 }
 
 func TestAPI(t *testing.T) {
-    proc := apiBinary.Start(t.Context(), t,
+    proc := apiBinary.Start(t,
         testastic.HTTPCheck(8080, "/health"),
         testastic.WithPort(8080),
         testastic.WithEnv("DATABASE_URL=postgres://localhost/test"),
     )
 
     resp, err := http.Get(proc.URL() + "/api/users")
-    testastic.NoError(t, err)
+    testastic.RequireNoError(t, err)
     defer resp.Body.Close()
 
     testastic.AssertJSON(t, "testdata/users.expected.json", resp.Body)
@@ -322,7 +322,7 @@ func TestAPI(t *testing.T) {
 For pre-built binaries, open them and start them explicitly:
 
 ```go
-proc := testastic.NewBinary(binaryPath).Start(t.Context(), t,
+proc := testastic.NewBinary(binaryPath).Start(t,
     testastic.HTTPCheck(8080, "/health"),
     testastic.WithPort(8080),
 )
@@ -332,14 +332,14 @@ proc := testastic.NewBinary(binaryPath).Start(t.Context(), t,
 
 | Option | Description |
 |---|---|
-| `WithPort(port)` | TCP port; enables `proc.URL()` |
-| `WithEnv(vars...)` | Environment variables (`"KEY=VALUE"`) |
+| `WithPort(port)` | TCP port, enables `proc.URL()` |
+| `WithEnv(vars...)` | Environment variables (`"KEY=VALUE"`) for `Start` and `RunWithOptions` |
 | `WithArgs(args...)` | Command-line arguments |
 | `WithReadyTimeout(d)` | Readiness timeout (default: 10s) |
 | `WithReadyInterval(d)` | Readiness poll interval (default: 100ms) |
 | `WithShutdownTimeout(d)` | Graceful shutdown timeout (default: 5s) |
 | `WithCoverDir(dir)` | Override coverage data directory |
-| `WithWorkDir(dir)` | Working directory for build and process start |
+| `WithWorkDir(dir)` | Working directory for `BuildBinary`, `BuildBinaryMain`, `Start`, and `RunWithOptions` |
 
 Build options:
 
@@ -348,6 +348,15 @@ Build options:
 | `WithBuildArgs(args...)` | Additional `go build` flags |
 | `WithWorkDir(dir)` | Working directory for `go build` |
 
+Run options (`Binary.RunWithOptions`):
+
+| Option | Description |
+|---|---|
+| `WithEnv(vars...)` | Additional environment variables (`"KEY=VALUE"`) |
+| `WithStdin(r)` | Standard input reader |
+| `WithRunTimeout(d)` | Run timeout (default: 30s) |
+| `WithWorkDir(dir)` | Working directory for the CLI run |
+
 ### Custom Ready Checks
 
 Use `ReadyCheckFunc` for custom readiness logic:
@@ -355,7 +364,7 @@ Use `ReadyCheckFunc` for custom readiness logic:
 ```go
 workerBinary := testastic.BuildBinary(t, "./cmd/worker")
 
-proc := workerBinary.Start(t.Context(), t,
+proc := workerBinary.Start(t,
     testastic.ReadyCheckFunc(func(ctx context.Context) bool {
         conn, err := net.DialTimeout("tcp", "localhost:6379", time.Second)
         if err != nil {

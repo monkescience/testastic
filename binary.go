@@ -37,9 +37,9 @@ type RunResult struct {
 	ExitCode int
 }
 
-// RunOption configures optional behavior for a single [Binary.Run] invocation.
-// Use the provided option constructors (such as [WithRunEnv] and
-// [WithRunTimeout]) to create options.
+// RunOption configures optional behavior for a single [Binary.RunWithOptions]
+// invocation. Use [WithEnv], [WithStdin], [WithRunTimeout], or [WithWorkDir]
+// to create options.
 type RunOption interface {
 	applyRun(cfg *runConfig)
 }
@@ -76,8 +76,10 @@ func BuildBinary(tb testing.TB, importPath string, opts ...BuildOption) *Binary 
 }
 
 // BuildBinaryMain builds a coverage-instrumented Go binary in TestMain and
-// returns a reusable handle. Build failures print to stderr and exit the test
-// process, because TestMain does not have a testing.TB.
+// returns a reusable handle. It accepts m as a compile-time guard so it is
+// called from TestMain where a [*testing.M] is in scope. Build failures print
+// to stderr and exit the test process, because TestMain does not have a
+// [testing.TB].
 func BuildBinaryMain(m *testing.M, importPath string, opts ...BuildOption) *Binary {
 	cfg := newBuildConfig(opts)
 	cfg.importPath = importPath
@@ -140,11 +142,11 @@ func (b *Binary) Cleanup() {
 }
 
 // Start launches the binary as a long-running process and waits for readiness.
-// It captures up to 1 MiB each of stdout and stderr for failure diagnostics.
-// Output beyond that limit is replaced with a truncation marker.
+// It derives its context from tb and captures up to 1 MiB each of stdout and
+// stderr for failure diagnostics. Output beyond that limit is replaced with a
+// truncation marker.
 func (b *Binary) Start(
-	ctx context.Context, tb testing.TB,
-	readyCheck ReadyChecker, opts ...ProcessOption,
+	tb testing.TB, readyCheck ReadyChecker, opts ...ProcessOption,
 ) *Process {
 	tb.Helper()
 
@@ -164,7 +166,7 @@ func (b *Binary) Start(
 		cfg.workDir = defaultWorkDir()
 	}
 
-	return startProcess(ctx, tb, cfg)
+	return startProcess(testingContext(tb), tb, cfg)
 }
 
 // Run executes the binary with the provided args and default run options.
@@ -257,10 +259,6 @@ func resolveRunOutcome(
 	return nil
 }
 
-type runEnvOption struct{ env []string }
-
-func (o runEnvOption) applyRun(c *runConfig) { c.env = o.env }
-
 type stdinOption struct{ reader io.Reader }
 
 func (o stdinOption) applyRun(c *runConfig) { c.stdin = o.reader }
@@ -268,16 +266,6 @@ func (o stdinOption) applyRun(c *runConfig) { c.stdin = o.reader }
 type runTimeoutOption struct{ duration time.Duration }
 
 func (o runTimeoutOption) applyRun(c *runConfig) { c.timeout = o.duration }
-
-type runWorkDirOption struct{ dir string }
-
-func (o runWorkDirOption) applyRun(c *runConfig) { c.workDir = o.dir }
-
-// WithRunEnv sets additional environment variables in KEY=VALUE format for a
-// single CLI run. When called multiple times, only the last value is used.
-func WithRunEnv(env ...string) RunOption {
-	return runEnvOption{env: env}
-}
 
 // WithStdin sets stdin for a single CLI run.
 func WithStdin(r io.Reader) RunOption {
@@ -290,15 +278,17 @@ func WithRunTimeout(d time.Duration) RunOption {
 	return runTimeoutOption{duration: d}
 }
 
-// WithRunWorkDir sets the working directory for a single CLI run.
-func WithRunWorkDir(dir string) RunOption {
-	return runWorkDirOption{dir: dir}
-}
-
 func newRunConfig(binary *Binary, opts []RunOption) *runConfig {
-	cfg := &runConfig{timeout: defaultRunTimeout, workDir: binary.workDir}
+	cfg := &runConfig{timeout: defaultRunTimeout}
+
 	for _, opt := range opts {
-		opt.applyRun(cfg)
+		if opt != nil {
+			opt.applyRun(cfg)
+		}
+	}
+
+	if cfg.workDir == "" {
+		cfg.workDir = binary.workDir
 	}
 
 	if cfg.timeout == 0 {
@@ -330,7 +320,7 @@ func validateRunConfig(tb testing.TB, cfg *runConfig) {
 
 	for _, e := range cfg.env {
 		if strings.HasPrefix(e, "GOCOVERDIR=") {
-			tb.Fatalf("testastic: WithRunEnv must not include GOCOVERDIR")
+			tb.Fatalf("testastic: WithEnv must not include GOCOVERDIR")
 		}
 	}
 
@@ -339,19 +329,12 @@ func validateRunConfig(tb testing.TB, cfg *runConfig) {
 	}
 }
 
-// testingContext extracts the test context from tb. A type assertion is
-// required because [testing.TB] does not include Context() in its interface,
-// even though the concrete types [testing.T], [testing.B], and [testing.F]
-// all implement it.
+// testingContext extracts the test context from tb, falling back to
+// [context.Background] when a custom [testing.TB] double returns nil.
 func testingContext(tb testing.TB) context.Context {
 	tb.Helper()
 
-	provider, ok := any(tb).(interface{ Context() context.Context })
-	if !ok {
-		return context.Background()
-	}
-
-	ctx := provider.Context()
+	ctx := tb.Context()
 	if ctx == nil {
 		return context.Background()
 	}

@@ -40,7 +40,7 @@ func TestMain(m *testing.M) {
 func TestHarnessCollectsProcessCoverage(t *testing.T) {
 	// given: a service binary built in TestMain with coverage collection
 	port := 19100
-	proc := serviceBinary.Start(t.Context(), t,
+	proc := serviceBinary.Start(t,
 		testastic.HTTPCheck(port, "/health"),
 		testastic.WithPort(port),
 		testastic.WithEnv(fmt.Sprintf("PORT=%d", port)),

@@ -177,7 +177,7 @@ func TestBinaryStart(t *testing.T) {
 		binary := testastic.BuildBinary(t, "./testdata/testservice")
 
 		// when: starting the service and making a request
-		proc := binary.Start(t.Context(), t,
+		proc := binary.Start(t,
 			testastic.HTTPCheck(port, "/health"),
 			testastic.WithPort(port),
 			testastic.WithEnv(fmt.Sprintf("PORT=%d", port)),
@@ -205,7 +205,7 @@ func TestBinaryStart(t *testing.T) {
 		mt := newProcessMockT()
 		defer mt.cleanup()
 
-		proc := binary.Start(t.Context(), mt,
+		proc := binary.Start(mt,
 			testastic.HTTPCheck(port, "/health"),
 			testastic.WithPort(port),
 			testastic.WithEnv(fmt.Sprintf("PORT=%d", port), "OUTPUT_BYTES=2097152"),
@@ -228,7 +228,7 @@ func TestBinaryStart(t *testing.T) {
 		port := nextPort()
 		binary := testastic.BuildBinary(t, "./testdata/testservice")
 
-		proc := binary.Start(t.Context(), t,
+		proc := binary.Start(t,
 			testastic.HTTPCheck(port, "/health"),
 			testastic.WithPort(port),
 			testastic.WithEnv(fmt.Sprintf("PORT=%d", port)),
@@ -266,7 +266,7 @@ func TestBinaryStart(t *testing.T) {
 		port := nextPort()
 
 		// when: starting from a pre-built binary
-		proc := testastic.NewBinary(binaryPath).Start(t.Context(), t,
+		proc := testastic.NewBinary(binaryPath).Start(t,
 			testastic.HTTPCheck(port, "/health"),
 			testastic.WithPort(port),
 			testastic.WithEnv(fmt.Sprintf("PORT=%d", port)),
@@ -286,7 +286,7 @@ func TestBinaryStart(t *testing.T) {
 		binary := testastic.BuildBinary(t, "./testdata/testservice")
 
 		// when: starting with a ReadyCheckFunc
-		proc := binary.Start(t.Context(), t,
+		proc := binary.Start(t,
 			testastic.ReadyCheckFunc(func(ctx context.Context) bool {
 				client := &http.Client{Timeout: 500 * time.Millisecond}
 
@@ -324,7 +324,7 @@ func TestBinaryStart(t *testing.T) {
 		binary := testastic.BuildBinary(t, "./testdata/testservice")
 
 		// when: starting without Port
-		proc := binary.Start(t.Context(), t,
+		proc := binary.Start(t,
 			testastic.ReadyCheckFunc(func(ctx context.Context) bool {
 				req, err := http.NewRequestWithContext(
 					ctx, http.MethodGet, fmt.Sprintf("http://localhost:%d/health", port), nil,
@@ -355,7 +355,7 @@ func TestBinaryStart(t *testing.T) {
 		port := nextPort()
 		binary := testastic.BuildBinary(t, "./testdata/testservice")
 
-		proc := binary.Start(t.Context(), t,
+		proc := binary.Start(t,
 			testastic.HTTPCheck(port, "/health"),
 			testastic.WithPort(port),
 			testastic.WithEnv(fmt.Sprintf("PORT=%d", port)),
@@ -380,7 +380,7 @@ func TestBinaryStart(t *testing.T) {
 
 		// when: starting the process
 		runExpectingFatal(func() {
-			binary.Start(context.Background(), mt,
+			binary.Start(mt,
 				testastic.HTTPCheck(port, "/health"),
 				testastic.WithPort(port),
 				testastic.WithEnv(fmt.Sprintf("PORT=%d", port), "EXIT_EARLY=true"),
@@ -417,7 +417,7 @@ func TestBinaryStart(t *testing.T) {
 		testastic.NoError(t, os.MkdirAll(coverDir, 0o750))
 		binary := testastic.BuildBinary(t, "./testdata/testservice")
 
-		proc := binary.Start(t.Context(), t,
+		proc := binary.Start(t,
 			testastic.HTTPCheck(port, "/health"),
 			testastic.WithPort(port),
 			testastic.WithEnv(fmt.Sprintf("PORT=%d", port)),
@@ -445,7 +445,7 @@ func TestBinaryStart(t *testing.T) {
 		port := nextPort()
 		binary := testastic.BuildBinary(t, "./testdata/testservice")
 
-		proc := binary.Start(t.Context(), t,
+		proc := binary.Start(t,
 			testastic.HTTPCheck(port, "/health"),
 			testastic.WithPort(port),
 			testastic.WithEnv(fmt.Sprintf("PORT=%d", port), "TESTASTIC_TEST_VALUE=hello-from-test"),
@@ -469,7 +469,7 @@ func TestBinaryStart(t *testing.T) {
 		port := nextPort()
 		binary := testastic.BuildBinary(t, "./testdata/testservice")
 
-		proc := binary.Start(t.Context(), t,
+		proc := binary.Start(t,
 			testastic.HTTPCheck(port, "/health"),
 			testastic.WithPort(port),
 			testastic.WithArgs("--mode=test", "--feature=alpha"),
@@ -496,7 +496,7 @@ func TestBinaryStart(t *testing.T) {
 			testastic.WithBuildArgs("-ldflags", "-X main.buildStamp=custom-build-stamp"),
 		)
 
-		proc := binary.Start(t.Context(), t,
+		proc := binary.Start(t,
 			testastic.HTTPCheck(port, "/health"),
 			testastic.WithPort(port),
 			testastic.WithEnv(fmt.Sprintf("PORT=%d", port)),
@@ -523,7 +523,7 @@ func TestBinaryStart(t *testing.T) {
 			testastic.WithWorkDir(workDir),
 		)
 
-		proc := binary.Start(t.Context(), t,
+		proc := binary.Start(t,
 			testastic.HTTPCheck(port, "/health"),
 			testastic.WithPort(port),
 			testastic.WithEnv(fmt.Sprintf("PORT=%d", port)),
@@ -543,19 +543,19 @@ func TestBinaryStart(t *testing.T) {
 	})
 
 	t.Run("pre-cancelled context", func(t *testing.T) {
-		// given: a context that is already cancelled
+		// given: a test double whose Context is already cancelled
 		binary := testastic.BuildBinary(t, "./testdata/testservice")
-
-		mt := newProcessMockT()
-		defer mt.cleanup()
 
 		port := nextPort()
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 
-		// when: starting the process with the cancelled context
+		mt := newRunMockT(ctx)
+		defer mt.cleanup()
+
+		// when: starting the process with the cancelled test context
 		runExpectingFatal(func() {
-			binary.Start(ctx, mt,
+			binary.Start(mt,
 				testastic.HTTPCheck(port, "/health"),
 				testastic.WithPort(port),
 				testastic.WithEnv(fmt.Sprintf("PORT=%d", port)),
@@ -569,20 +569,20 @@ func TestBinaryStart(t *testing.T) {
 	})
 
 	t.Run("context timeout during readiness", func(t *testing.T) {
-		// given: a context that expires before the process can become ready
+		// given: a test double whose Context expires before the process can become ready
 		binary := testastic.BuildBinary(t, "./testdata/testservice")
-
-		mt := newProcessMockT()
-		defer mt.cleanup()
 
 		port := nextPort()
 
 		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 		defer cancel()
 
-		// when: starting a slow process with a short context timeout
+		mt := newRunMockT(ctx)
+		defer mt.cleanup()
+
+		// when: starting a slow process with a short test context timeout
 		runExpectingFatal(func() {
-			binary.Start(ctx, mt,
+			binary.Start(mt,
 				testastic.HTTPCheck(port, "/health"),
 				testastic.WithPort(port),
 				testastic.WithEnv(fmt.Sprintf("PORT=%d", port), "SLOW_START=10s"),
@@ -604,12 +604,9 @@ func TestBinaryStart(t *testing.T) {
 
 		port := nextPort()
 
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-
 		// when: startup fails during readiness polling
 		runExpectingFatal(func() {
-			binary.Start(ctx, mt,
+			binary.Start(mt,
 				testastic.ReadyCheckFunc(func(context.Context) bool { return false }),
 				testastic.WithPort(port),
 				testastic.WithEnv(fmt.Sprintf("PORT=%d", port)),
@@ -643,7 +640,7 @@ func TestBinaryStartReadyTimeoutBoundsChecker(t *testing.T) {
 
 	// when: starting a process with a short readiness timeout
 	runExpectingFatal(func() {
-		testCLI.Start(context.Background(), mt,
+		testCLI.Start(mt,
 			testastic.ReadyCheckFunc(func(ctx context.Context) bool {
 				_, ok := ctx.Deadline()
 				hasDeadline <- ok
@@ -731,7 +728,7 @@ func TestCollectSubprocessCoverage(t *testing.T) {
 		testastic.NoError(t, os.MkdirAll(sharedDir, 0o750))
 
 		// when: starting a process with WithCoverDir pointing to the shared dir
-		proc := binary.Start(t.Context(), t,
+		proc := binary.Start(t,
 			testastic.HTTPCheck(port, "/health"),
 			testastic.WithPort(port),
 			testastic.WithEnv(fmt.Sprintf("PORT=%d", port)),
@@ -769,7 +766,7 @@ func TestBinaryStart_validation(t *testing.T) {
 
 		// when: starting the process
 		runExpectingFatal(func() {
-			testCLI.Start(context.Background(), mt,
+			testCLI.Start(mt,
 				readyCheck,
 				testastic.WithEnv("GOCOVERDIR=/tmp/cover"),
 			)
@@ -804,7 +801,7 @@ func TestBinaryStart_validation(t *testing.T) {
 
 		// when: starting a binary with an empty path
 		runExpectingFatal(func() {
-			testastic.NewBinary("").Start(context.Background(), mt, readyCheck)
+			testastic.NewBinary("").Start(mt, readyCheck)
 		})
 
 		// then: the test fails with an empty binary path message
@@ -822,7 +819,7 @@ func TestBinaryStart_validation(t *testing.T) {
 
 		// when: starting a process without a ready check
 		runExpectingFatal(func() {
-			testCLI.Start(context.Background(), mt, nilReadyCheck)
+			testCLI.Start(mt, nilReadyCheck)
 		})
 
 		// then: the test fails with a missing ready check message
@@ -838,7 +835,7 @@ func TestBinaryStart_validation(t *testing.T) {
 
 		// when: starting the process
 		runExpectingFatal(func() {
-			testCLI.Start(context.Background(), mt,
+			testCLI.Start(mt,
 				readyCheck,
 				testastic.WithReadyTimeout(-1*time.Second),
 			)
@@ -857,7 +854,7 @@ func TestBinaryStart_validation(t *testing.T) {
 
 		// when: starting the process
 		runExpectingFatal(func() {
-			testCLI.Start(context.Background(), mt,
+			testCLI.Start(mt,
 				readyCheck,
 				testastic.WithReadyInterval(-100*time.Millisecond),
 			)
@@ -876,7 +873,7 @@ func TestBinaryStart_validation(t *testing.T) {
 
 		// when: starting the process
 		runExpectingFatal(func() {
-			testCLI.Start(context.Background(), mt,
+			testCLI.Start(mt,
 				readyCheck,
 				testastic.WithShutdownTimeout(-1*time.Second),
 			)
