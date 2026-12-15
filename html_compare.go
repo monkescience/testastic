@@ -2,7 +2,6 @@ package testastic
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 )
 
@@ -17,7 +16,47 @@ type htmlDifference struct {
 	Type     diffType
 }
 
-func compareHTML(expected, actual *htmlNode, cfg *config) []htmlDifference {
+type htmlTrace struct {
+	textMatcherChecked bool
+	textMatched        bool
+	attrMatched        map[string]bool
+	children           map[int]htmlTrace
+	alignment          *unorderedMatchResult
+}
+
+func (t *htmlTrace) hasData() bool {
+	return t.textMatcherChecked || len(t.attrMatched) > 0 || len(t.children) > 0 || t.alignment != nil
+}
+
+func (t *htmlTrace) setAttrMatched(name string, matched bool) {
+	if t.attrMatched == nil {
+		t.attrMatched = make(map[string]bool)
+	}
+
+	t.attrMatched[name] = matched
+}
+
+type htmlComparison struct {
+	differences []htmlDifference
+	expected    *htmlNode
+	actual      *htmlNode
+	config      *config
+	trace       htmlTrace
+}
+
+type htmlDiagnostic struct {
+	expected *htmlNode
+	actual   *htmlNode
+}
+
+func compareHTMLTree(expected, actual *htmlNode, cfg *config) htmlComparison {
+	c := htmlComparison{expected: expected, actual: actual, config: cfg}
+	c.differences = compareHTMLWithTrace(expected, actual, cfg, &c.trace)
+
+	return c
+}
+
+func compareHTMLWithTrace(expected, actual *htmlNode, cfg *config, trace *htmlTrace) []htmlDifference {
 	if expected == nil && actual == nil {
 		return nil
 	}
@@ -40,13 +79,30 @@ func compareHTML(expected, actual *htmlNode, cfg *config) []htmlDifference {
 		}}
 	}
 
-	return comparehtmlNodes(expected, actual, expected.Path, cfg)
+	return comparehtmlNodes(expected, actual, expected.Path, cfg, trace)
+}
+
+func (c htmlComparison) diagnostic() htmlDiagnostic {
+	expPath, actPath := "", ""
+	if c.expected != nil {
+		expPath = c.expected.Path
+	}
+
+	if c.actual != nil {
+		actPath = c.actual.Path
+	}
+
+	exp, act := diagnosticHTMLNodes(c.expected, c.actual, expPath, actPath, c.config, c.trace)
+
+	return htmlDiagnostic{expected: exp, actual: act}
 }
 
 // comparehtmlNodes recursively compares two HTML nodes.
 //
 //nolint:funlen // Node-type dispatch is clearer in one switch.
-func comparehtmlNodes(expected, actual *htmlNode, path string, cfg *config) []htmlDifference {
+func comparehtmlNodes(
+	expected, actual *htmlNode, path string, cfg *config, trace *htmlTrace,
+) []htmlDifference {
 	if cfg.isHTMLFieldIgnored(path, expected.Tag) {
 		return nil
 	}
@@ -55,7 +111,7 @@ func comparehtmlNodes(expected, actual *htmlNode, path string, cfg *config) []ht
 		return nil
 	}
 
-	if diffs, handled := compareHTMLTextMatcher(expected, actual, path, cfg); handled {
+	if diffs, handled := compareHTMLTextMatcher(expected, actual, path, cfg, trace); handled {
 		return diffs
 	}
 
@@ -78,8 +134,8 @@ func comparehtmlNodes(expected, actual *htmlNode, path string, cfg *config) []ht
 			return diffs // Different tags, no point comparing further
 		}
 
-		diffs = append(diffs, compareHTMLAttributes(expected.Attributes, actual.Attributes, path, cfg)...)
-		diffs = append(diffs, compareHTMLChildren(expected.Children, actual.Children, path, cfg)...)
+		diffs = append(diffs, compareHTMLAttributes(expected.Attributes, actual.Attributes, path, cfg, trace)...)
+		diffs = append(diffs, compareHTMLChildren(expected.Children, actual.Children, path, cfg, trace)...)
 
 	case htmlText:
 		expText := getTextContent(expected)
@@ -100,7 +156,7 @@ func comparehtmlNodes(expected, actual *htmlNode, path string, cfg *config) []ht
 		}
 
 	case htmlComment:
-		diffs = append(diffs, compareHTMLCommentNode(expected, actual, path, cfg)...)
+		diffs = append(diffs, compareHTMLCommentNode(expected, actual, path, cfg, trace)...)
 
 	case htmlDoctype:
 		if !strings.EqualFold(expected.Tag, actual.Tag) {
@@ -117,7 +173,9 @@ func comparehtmlNodes(expected, actual *htmlNode, path string, cfg *config) []ht
 }
 
 //nolint:funlen // Attribute comparison needs explicit handling for all cases.
-func compareHTMLAttributes(expected, actual map[string]any, path string, cfg *config) []htmlDifference {
+func compareHTMLAttributes(
+	expected, actual map[string]any, path string, cfg *config, trace *htmlTrace,
+) []htmlDifference {
 	var diffs []htmlDifference
 
 	for name, expVal := range expected {
@@ -145,7 +203,13 @@ func compareHTMLAttributes(expected, actual map[string]any, path string, cfg *co
 
 		if m, ok := expVal.(Matcher); ok {
 			actStr := getString(actVal)
-			if !matchStringMatcher(m, actStr) {
+			matched := matchStringMatcher(m, actStr)
+
+			if trace != nil {
+				trace.setAttrMatched(name, matched)
+			}
+
+			if !matched {
 				diffs = append(diffs, htmlDifference{
 					Path:     attrPath,
 					Expected: m.String(),
@@ -188,18 +252,22 @@ func compareHTMLAttributes(expected, actual map[string]any, path string, cfg *co
 	return diffs
 }
 
-func compareHTMLChildren(expected, actual []*htmlNode, path string, cfg *config) []htmlDifference {
+func compareHTMLChildren(
+	expected, actual []*htmlNode, path string, cfg *config, trace *htmlTrace,
+) []htmlDifference {
 	expFiltered := filterSignificantChildren(expected, cfg)
 	actFiltered := filterSignificantChildren(actual, cfg)
 
 	if cfg.shouldIgnoreChildOrder(path) {
-		return compareChildrenUnordered(expFiltered, actFiltered, path, cfg)
+		return compareChildrenUnordered(expFiltered, actFiltered, path, cfg, trace)
 	}
 
-	return compareChildrenOrdered(expFiltered, actFiltered, path, cfg)
+	return compareChildrenOrdered(expFiltered, actFiltered, path, cfg, trace)
 }
 
-func compareChildrenOrdered(expected, actual []*htmlNode, path string, cfg *config) []htmlDifference {
+func compareChildrenOrdered(
+	expected, actual []*htmlNode, path string, cfg *config, trace *htmlTrace,
+) []htmlDifference {
 	var diffs []htmlDifference
 
 	maxLen := max(len(expected), len(actual))
@@ -224,14 +292,37 @@ func compareChildrenOrdered(expected, actual []*htmlNode, path string, cfg *conf
 			})
 		default:
 			childPath := buildChildPath(path, expected[i], i)
-			diffs = append(diffs, comparehtmlNodes(expected[i], actual[i], childPath, cfg)...)
+			diffs = append(diffs, compareHTMLChild(expected[i], actual[i], childPath, cfg, trace, i)...)
 		}
 	}
 
 	return diffs
 }
 
-func compareChildrenUnordered(expected, actual []*htmlNode, path string, cfg *config) []htmlDifference {
+func compareHTMLChild(
+	expected, actual *htmlNode, path string, cfg *config, trace *htmlTrace, index int,
+) []htmlDifference {
+	if trace == nil {
+		return comparehtmlNodes(expected, actual, path, cfg, nil)
+	}
+
+	var child htmlTrace
+
+	diffs := comparehtmlNodes(expected, actual, path, cfg, &child)
+	if child.hasData() {
+		if trace.children == nil {
+			trace.children = make(map[int]htmlTrace)
+		}
+
+		trace.children[index] = child
+	}
+
+	return diffs
+}
+
+func compareChildrenUnordered(
+	expected, actual []*htmlNode, path string, cfg *config, trace *htmlTrace,
+) []htmlDifference {
 	if len(expected) != len(actual) {
 		return []htmlDifference{{
 			Path:     path,
@@ -244,8 +335,12 @@ func compareChildrenUnordered(expected, actual []*htmlNode, path string, cfg *co
 	matches := findUnorderedMatches(expected, actual, func(expIdx int, act *htmlNode) bool {
 		childPath := buildChildPath(path, expected[expIdx], expIdx)
 
-		return len(comparehtmlNodes(expected[expIdx], act, childPath, cfg)) == 0
+		return len(comparehtmlNodes(expected[expIdx], act, childPath, cfg, nil)) == 0
 	})
+
+	if trace != nil {
+		trace.alignment = &matches
+	}
 
 	if len(matches.unmatchedExpected) == 0 {
 		return nil
@@ -276,34 +371,50 @@ func filterSignificantChildren(nodes []*htmlNode, cfg *config) []*htmlNode {
 	result := make([]*htmlNode, 0, len(nodes))
 
 	for _, node := range nodes {
-		if node == nil {
-			continue
+		if isSignificantHTMLNode(node, cfg) {
+			result = append(result, node)
 		}
-
-		if node.Type == htmlElement && cfg.isElementIgnored(node.Tag) {
-			continue
-		}
-
-		if cfg.isHTMLFieldIgnored(node.Path, node.Tag) {
-			continue
-		}
-
-		if node.Type == htmlComment && cfg.IgnoreComments {
-			continue
-		}
-
-		// Skip whitespace-only text nodes unless preserving whitespace
-		if node.Type == htmlText && !cfg.PreserveWhitespace {
-			text := getTextContent(node)
-			if strings.TrimSpace(text) == "" {
-				continue
-			}
-		}
-
-		result = append(result, node)
 	}
 
 	return result
+}
+
+func isSignificantHTMLNode(node *htmlNode, cfg *config) bool {
+	if node == nil {
+		return false
+	}
+
+	if node.Type == htmlElement && cfg.isElementIgnored(node.Tag) {
+		return false
+	}
+
+	if cfg.isHTMLFieldIgnored(node.Path, node.Tag) {
+		return false
+	}
+
+	if node.Type == htmlComment && cfg.IgnoreComments {
+		return false
+	}
+
+	// Skip whitespace-only text nodes unless preserving whitespace
+	if node.Type == htmlText && !cfg.PreserveWhitespace {
+		text := getTextContent(node)
+		if strings.TrimSpace(text) == "" {
+			return false
+		}
+	}
+
+	return true
+}
+
+func isIgnoreTextNode(node *htmlNode) bool {
+	if node == nil || node.Type != htmlText {
+		return false
+	}
+
+	m, ok := node.Text.(Matcher)
+
+	return ok && isIgnore(m)
 }
 
 func buildChildPath(parentPath string, node *htmlNode, _ int) string {
@@ -399,49 +510,50 @@ func getString(v any) string {
 // It returns handled=false when the expected node is not a matcher so the caller
 // falls through to literal comparison. A text matcher only applies to an actual
 // text node, otherwise it is a type mismatch.
-func compareHTMLTextMatcher(expected, actual *htmlNode, path string, cfg *config) ([]htmlDifference, bool) {
+func compareHTMLTextMatcher(
+	expected, actual *htmlNode, path string, cfg *config, trace *htmlTrace,
+) ([]htmlDifference, bool) {
 	if expected.Type != htmlText {
 		return nil, false
 	}
 
-	if m, ok := expected.Text.(Matcher); ok {
-		if isIgnore(m) {
-			return nil, true
-		}
+	m, ok := expected.Text.(Matcher)
+	if !ok {
+		return nil, false
+	}
 
-		if actual.Type != htmlText {
-			return htmlTypeMismatch(path, expected, actual), true
-		}
-
-		actualText := htmlActualText(actual, cfg)
-		if !matchStringMatcher(m, actualText) {
-			return matcherFailedDiff(path, m.String(), actualText), true
-		}
+	if isIgnore(m) {
+		recordTextMatch(trace, true)
 
 		return nil, true
 	}
 
-	return nil, false
+	if actual.Type != htmlText {
+		return htmlTypeMismatch(path, expected, actual), true
+	}
+
+	actualText := htmlActualText(actual, cfg)
+	matched := matchStringMatcher(m, actualText)
+	recordTextMatch(trace, matched)
+
+	if !matched {
+		return matcherFailedDiff(path, m.String(), actualText), true
+	}
+
+	return nil, true
 }
 
 // compareHTMLCommentNode compares two comment nodes, resolving any matcher embedded
 // in the expected comment.
-func compareHTMLCommentNode(expected, actual *htmlNode, path string, cfg *config) []htmlDifference {
+func compareHTMLCommentNode(
+	expected, actual *htmlNode, path string, cfg *config, trace *htmlTrace,
+) []htmlDifference {
 	if cfg.IgnoreComments {
 		return nil
 	}
 
 	if m, ok := expected.Text.(Matcher); ok {
-		if isIgnore(m) {
-			return nil
-		}
-
-		actComment := getString(actual.Text)
-		if !matchStringMatcher(m, actComment) {
-			return matcherFailedDiff(path, m.String(), actComment)
-		}
-
-		return nil
+		return compareHTMLCommentMatcher(m, actual, path, trace)
 	}
 
 	expComment := getString(expected.Text)
@@ -457,6 +569,33 @@ func compareHTMLCommentNode(expected, actual *htmlNode, path string, cfg *config
 	}
 
 	return nil
+}
+
+func compareHTMLCommentMatcher(m Matcher, actual *htmlNode, path string, trace *htmlTrace) []htmlDifference {
+	if isIgnore(m) {
+		recordTextMatch(trace, true)
+
+		return nil
+	}
+
+	actComment := getString(actual.Text)
+	matched := matchStringMatcher(m, actComment)
+	recordTextMatch(trace, matched)
+
+	if !matched {
+		return matcherFailedDiff(path, m.String(), actComment)
+	}
+
+	return nil
+}
+
+func recordTextMatch(trace *htmlTrace, matched bool) {
+	if trace == nil {
+		return
+	}
+
+	trace.textMatcherChecked = true
+	trace.textMatched = matched
 }
 
 // matcherFailedDiff builds a single matcher-failed difference at path.
@@ -507,10 +646,4 @@ func normalizeWhitespace(s string) string {
 	fields := strings.Fields(s)
 
 	return strings.Join(fields, " ")
-}
-
-func sortHTMLDiffs(diffs []htmlDifference) {
-	sort.Slice(diffs, func(i, j int) bool {
-		return diffs[i].Path < diffs[j].Path
-	})
 }
