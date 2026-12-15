@@ -212,6 +212,19 @@ func ExampleEventually() {
 	// Output: See godoc for usage examples
 }
 
+func ExampleWithMatcher() {
+	// Scope a custom matcher to a single assertion without mutating global
+	// state, which is safe for parallel tests:
+	//
+	//   testastic.AssertJSON(t, "testdata/order.expected.json", resp.Body,
+	//       testastic.WithMatcher("orderID", func(args string) (testastic.Matcher, error) {
+	//           return &orderIDMatcher{}, nil
+	//       }),
+	//   )
+	fmt.Println("See godoc for WithMatcher usage")
+	// Output: See godoc for WithMatcher usage
+}
+
 func ExampleRegisterMatcher() {
 	// Register a custom matcher for domain-specific validation.
 	// This is typically done in TestMain or an init function.

@@ -209,7 +209,16 @@
 //
 // # Custom Matchers
 //
-// Register custom matchers for domain-specific validation:
+// Scope a custom matcher to a single assertion with [WithMatcher] for safe
+// parallel tests:
+//
+//	testastic.AssertJSON(t, expected, actual,
+//	    testastic.WithMatcher("customID", func(args string) (testastic.Matcher, error) {
+//	        return myCustomMatcher{}, nil
+//	    }),
+//	)
+//
+// Or register a global matcher once in TestMain with [RegisterMatcher]:
 //
 //	testastic.RegisterMatcher("customID", func(args string) (testastic.Matcher, error) {
 //	    return myCustomMatcher{}, nil

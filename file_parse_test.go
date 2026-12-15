@@ -15,7 +15,7 @@ func TestParseLine(t *testing.T) {
 		line := "Hello, World!"
 
 		// when: parsing the line
-		result, err := parseLine(line)
+		result, err := parseLine(line, nil)
 		// then: no error, pattern is nil (exact match), original preserved
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -41,7 +41,7 @@ func TestParseLine(t *testing.T) {
 		line := "Name: {{anyString}}"
 
 		// when: parsing the line
-		result, err := parseLine(line)
+		result, err := parseLine(line, nil)
 		// then: pattern is set, one matcher extracted
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -80,7 +80,7 @@ func TestParseLine(t *testing.T) {
 		line := "User {{anyString}} is {{anyInt}} years old"
 
 		// when: parsing the line
-		result, err := parseLine(line)
+		result, err := parseLine(line, nil)
 		// then: pattern matches, both matchers extracted
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -119,7 +119,7 @@ func TestParseLine(t *testing.T) {
 		line := "Email: {{regex `[a-z]+@example\\.com`}}"
 
 		// when: parsing the line
-		result, err := parseLine(line)
+		result, err := parseLine(line, nil)
 		// then: pattern uses the regex
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -145,7 +145,7 @@ func TestParseLine(t *testing.T) {
 		line := "Price: ${{anyInt}}.00 (USD)"
 
 		// when: parsing the line
-		result, err := parseLine(line)
+		result, err := parseLine(line, nil)
 		// then: special chars are escaped in pattern
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)

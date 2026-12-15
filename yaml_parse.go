@@ -50,17 +50,17 @@ func (yamlMatcherPreparer) prepare(source string) (preparedMatcherSource, error)
 }
 
 // parseExpectedYAMLFile reads and parses an expected YAML file, replacing template expressions with matchers.
-func parseExpectedYAMLFile(path string) (*expectedYAML, error) {
+func parseExpectedYAMLFile(path string, scoped map[string]MatcherFactory) (*expectedYAML, error) {
 	content, err := os.ReadFile(path) //nolint:gosec // Path is controlled by test code.
 	if err != nil {
 		return nil, fmt.Errorf("failed to read expected YAML file: %w", err)
 	}
 
-	return parseExpectedYAMLString(string(content))
+	return parseExpectedYAMLString(string(content), scoped)
 }
 
-func parseExpectedYAMLString(content string) (*expectedYAML, error) {
-	program, err := compileMatcherProgram(content, yamlMatcherPreparer{})
+func parseExpectedYAMLString(content string, scoped map[string]MatcherFactory) (*expectedYAML, error) {
+	program, err := compileMatcherProgram(content, yamlMatcherPreparer{}, scoped)
 	if err != nil {
 		compileErr, ok := errors.AsType[*matcherCompileError](err)
 		if ok {

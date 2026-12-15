@@ -19,17 +19,14 @@ var errUnsupportedFileType = errors.New("unsupported type, expected string, []by
 func AssertFile(tb testing.TB, expectedFile string, actual any, opts ...DocumentOption) {
 	tb.Helper()
 
-	actualStr, err := fileToString(actual)
-	if err != nil {
-		tb.Fatalf("testastic: failed to convert actual to string: %v", err)
-
+	cfg := newConfig(opts)
+	if !validateDocumentConfig(tb, "AssertFile", assertFile, cfg) {
 		return
 	}
 
-	cfg := newConfig(opts)
-
-	if unsupported := cfg.validateOptions(assertFile); len(unsupported) > 0 {
-		tb.Fatalf("testastic: unsupported options for AssertFile: %s", strings.Join(unsupported, ", "))
+	actualStr, err := fileToString(actual)
+	if err != nil {
+		tb.Fatalf("testastic: failed to convert actual to string: %v", err)
 
 		return
 	}
@@ -48,7 +45,7 @@ func AssertFile(tb testing.TB, expectedFile string, actual any, opts ...Document
 	expectedLines := splitLines(string(expectedContent))
 	actualLines := splitLines(actualStr)
 
-	comparison, err := compareFileLinesWithMatcherReport(expectedLines, actualLines)
+	comparison, err := compareFileLinesWithMatcherReport(expectedLines, actualLines, cfg.Matchers)
 	if err != nil {
 		tb.Fatalf("testastic: invalid expected file %s: %v", expectedFile, err)
 

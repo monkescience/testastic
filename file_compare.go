@@ -94,7 +94,7 @@ func itoa(i int) string {
 // matchers. It returns an error if an expected line contains an invalid or
 // unknown matcher, which is caller misuse rather than a comparison result.
 func compareFileLinesWithMatchers(expected, actual []string) ([]difference, error) {
-	comparison, err := compareFileLinesWithMatcherReport(expected, actual)
+	comparison, err := compareFileLinesWithMatcherReport(expected, actual, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -109,11 +109,11 @@ type fileComparison struct {
 	matchedLines    []bool
 }
 
-func parseFileLines(expected []string) ([]*lineMatcher, error) {
+func parseFileLines(expected []string, scoped map[string]MatcherFactory) ([]*lineMatcher, error) {
 	parsedLines := make([]*lineMatcher, len(expected))
 
 	for i, line := range expected {
-		parsed, err := parseLine(line)
+		parsed, err := parseLine(line, scoped)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", lineNumberPath(i+1), err)
 		}
@@ -124,8 +124,11 @@ func parseFileLines(expected []string) ([]*lineMatcher, error) {
 	return parsedLines, nil
 }
 
-func compareFileLinesWithMatcherReport(expected, actual []string) (fileComparison, error) {
-	parsedLines, err := parseFileLines(expected)
+func compareFileLinesWithMatcherReport(
+	expected, actual []string,
+	scoped map[string]MatcherFactory,
+) (fileComparison, error) {
+	parsedLines, err := parseFileLines(expected, scoped)
 	if err != nil {
 		return fileComparison{}, err
 	}

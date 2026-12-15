@@ -89,7 +89,7 @@ func benchmarkYAMLDocuments(b *testing.B, expected, actual any) (yamlDocuments, 
 		b.Fatal(err)
 	}
 
-	parsedExpected, err := parseExpectedYAMLString(expectedText)
+	parsedExpected, err := parseExpectedYAMLString(expectedText, nil)
 	if err != nil {
 		b.Fatal(err)
 	}

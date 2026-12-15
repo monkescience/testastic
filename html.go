@@ -22,17 +22,14 @@ var errUnsupportedHTMLType = errors.New("unsupported type for HTML comparison")
 func AssertHTML(tb testing.TB, expectedFile string, actual any, opts ...DocumentOption) {
 	tb.Helper()
 
-	actualBytes, err := toHTMLBytes(actual)
-	if err != nil {
-		tb.Fatalf("testastic: failed to convert actual to bytes: %v", err)
-
+	cfg := newConfig(opts)
+	if !validateDocumentConfig(tb, "AssertHTML", assertHTML, cfg) {
 		return
 	}
 
-	cfg := newConfig(opts)
-
-	if unsupported := cfg.validateOptions(assertHTML); len(unsupported) > 0 {
-		tb.Fatalf("testastic: unsupported options for AssertHTML: %s", strings.Join(unsupported, ", "))
+	actualBytes, err := toHTMLBytes(actual)
+	if err != nil {
+		tb.Fatalf("testastic: failed to convert actual to bytes: %v", err)
 
 		return
 	}
@@ -41,7 +38,7 @@ func AssertHTML(tb testing.TB, expectedFile string, actual any, opts ...Document
 		return
 	}
 
-	expected, err := parseExpectedHTMLFile(expectedFile)
+	expected, err := parseExpectedHTMLFile(expectedFile, cfg.Matchers)
 	if err != nil {
 		tb.Fatalf("testastic: %v", err)
 

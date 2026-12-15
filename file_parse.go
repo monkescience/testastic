@@ -35,8 +35,8 @@ func (fileMatcherPreparer) prepare(source string) (preparedMatcherSource, error)
 	}, nil
 }
 
-func parseLine(line string) (*lineMatcher, error) {
-	program, err := compileMatcherProgram(line, fileMatcherPreparer{})
+func parseLine(line string, scoped map[string]MatcherFactory) (*lineMatcher, error) {
+	program, err := compileMatcherProgram(line, fileMatcherPreparer{}, scoped)
 	if err != nil {
 		compileErr, ok := errors.AsType[*matcherCompileError](err)
 		if ok {

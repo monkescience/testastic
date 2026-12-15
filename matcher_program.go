@@ -80,13 +80,17 @@ func (e *matcherCompileError) Unwrap() error {
 	return e.cause
 }
 
-func compileMatcherProgram(source string, preparer matcherSourcePreparer) (matcherProgram, error) {
+func compileMatcherProgram(
+	source string,
+	preparer matcherSourcePreparer,
+	scoped map[string]MatcherFactory,
+) (matcherProgram, error) {
 	prepared, err := preparer.prepare(source)
 	if err != nil {
 		return matcherProgram{}, err
 	}
 
-	sites, err := compileMatcherSites(prepared)
+	sites, err := compileMatcherSites(prepared, scoped)
 	if err != nil {
 		return matcherProgram{}, err
 	}
@@ -100,12 +104,15 @@ func compileMatcherProgram(source string, preparer matcherSourcePreparer) (match
 	}, nil
 }
 
-func compileMatcherSites(prepared preparedMatcherSource) ([]compiledMatcherSite, error) {
+func compileMatcherSites(
+	prepared preparedMatcherSource,
+	scoped map[string]MatcherFactory,
+) ([]compiledMatcherSite, error) {
 	sites := make([]compiledMatcherSite, 0, len(prepared.sites))
 	nextPlaceholder := 0
 
 	for _, site := range prepared.sites {
-		compiled, next, err := compileMatcherSite(site, prepared, nextPlaceholder)
+		compiled, next, err := compileMatcherSite(site, prepared, nextPlaceholder, scoped)
 		if err != nil {
 			return nil, err
 		}
@@ -122,6 +129,7 @@ func compileMatcherSite(
 	site matcherSourceSite,
 	prepared preparedMatcherSource,
 	nextPlaceholder int,
+	scoped map[string]MatcherFactory,
 ) (compiledMatcherSite, int, error) {
 	if site.expression == "" {
 		return compiledMatcherSite{}, nextPlaceholder, &matcherCompileError{
@@ -132,7 +140,7 @@ func compileMatcherSite(
 		}
 	}
 
-	matcher, err := parseMatcher(site.expression)
+	matcher, err := parseMatcher(site.expression, scoped)
 	if err != nil {
 		return compiledMatcherSite{}, nextPlaceholder, &matcherCompileError{
 			expression: site.expression,

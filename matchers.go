@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// Matcher parsing errors used internally by parseMatcher.
+// Matcher parsing and registration errors.
 var (
 	// errInvalidRegexSyntax is returned when a regex matcher has invalid syntax.
 	// Example: {{regex `[invalid`}} - unclosed character class.
@@ -23,9 +23,23 @@ var (
 	errInvalidOneOfSyntax = errors.New("invalid oneOf syntax")
 
 	// errUnknownMatcher is returned when a matcher expression is not recognized.
-	// This can occur if a custom matcher was not registered with [RegisterMatcher].
+	// This can occur if a custom matcher was not registered with [WithMatcher] or [RegisterMatcher].
 	errUnknownMatcher = errors.New("unknown matcher")
+
+	// errInvalidMatcherName is returned when a matcher name fails the identifier grammar.
+	errInvalidMatcherName = errors.New("matcher name must match ^[A-Za-z_][A-Za-z0-9_-]*$")
+
+	// errNilMatcherFactory is returned when a matcher registration passes a nil factory.
+	errNilMatcherFactory = errors.New("matcher factory must not be nil")
+
+	// errBuiltinMatcherName is returned when a registration tries to override a built-in matcher.
+	errBuiltinMatcherName = errors.New("cannot override built-in matcher")
+
+	// errNilMatcher is returned when a custom MatcherFactory returns (nil, nil).
+	errNilMatcher = errors.New("matcher factory returned nil matcher")
 )
+
+var matcherNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
 
 // Matcher defines the interface for custom value matching.
 type Matcher interface {
@@ -150,7 +164,7 @@ func (m *oneOfMatcher) Match(actual any) bool {
 	for _, candidate := range m.values {
 		if actIsNum {
 			// Numbers decoded from JSON arrive as json.Number, so compare
-			// numerically (consistent with AnyInt/AnyFloat) rather than by
+			// numerically (consistent with anyInt/anyFloat) rather than by
 			// dynamic type, which would never match a string candidate.
 			if candNum, ok := oneOfValueToRat(candidate); ok && candNum.Cmp(actNum) == 0 {
 				return true
@@ -299,43 +313,34 @@ func (m *anyURLMatcher) String() string {
 	return "{{anyURL}}"
 }
 
-// Template function constructors for creating matchers.
+// Template function constructors for creating built-in matchers.
 // These are used by the template parser.
 
-// AnyString returns a [Matcher] that accepts any string value.
-func AnyString() Matcher {
+func anyString() Matcher {
 	return anyStringMatcher{}
 }
 
-// AnyInt returns a [Matcher] that accepts any integer value,
-// including float64 values with no fractional part (as produced by JSON unmarshaling).
-func AnyInt() Matcher {
+func anyInt() Matcher {
 	return anyIntMatcher{}
 }
 
-// AnyFloat returns a [Matcher] that accepts any numeric value (int or float types).
-func AnyFloat() Matcher {
+func anyFloat() Matcher {
 	return anyFloatMatcher{}
 }
 
-// AnyBool returns a [Matcher] that accepts any boolean value.
-func AnyBool() Matcher {
+func anyBool() Matcher {
 	return anyBoolMatcher{}
 }
 
-// AnyValue returns a matcher that matches any value including null.
-func AnyValue() Matcher {
+func anyValue() Matcher {
 	return anyValueMatcher{}
 }
 
-// Ignore returns a matcher that causes the field to be skipped.
-func Ignore() Matcher {
+func ignore() Matcher {
 	return ignoreMatcher{}
 }
 
-// Regex returns a [Matcher] that accepts strings matching the given regular expression.
-// Returns an error if the pattern fails to compile.
-func Regex(pattern string) (Matcher, error) {
+func regex(pattern string) (Matcher, error) {
 	re, err := regexp.Compile(pattern)
 	if err != nil {
 		return nil, fmt.Errorf("invalid regex pattern %q: %w", pattern, err)
@@ -344,8 +349,7 @@ func Regex(pattern string) (Matcher, error) {
 	return &regexMatcher{pattern: pattern, re: re}, nil
 }
 
-// OneOf returns a [Matcher] that accepts values equal to one of the given values.
-func OneOf(values ...any) Matcher {
+func oneOf(values ...any) Matcher {
 	return &oneOfMatcher{values: values}
 }
 
@@ -365,18 +369,15 @@ var (
 	urlRegex = regexp.MustCompile(`^https?://[^\s/$.?#].[^\s]*$`)
 )
 
-// AnyUUID returns a matcher that matches UUID strings (RFC 4122).
-func AnyUUID() Matcher {
+func anyUUID() Matcher {
 	return &anyUUIDMatcher{re: uuidRegex}
 }
 
-// AnyDateTime returns a matcher that matches ISO 8601 datetime strings.
-func AnyDateTime() Matcher {
+func anyDateTime() Matcher {
 	return &anyDateTimeMatcher{re: dateTimeRegex}
 }
 
-// AnyURL returns a [Matcher] that accepts strings matching common HTTP/HTTPS URL patterns.
-func AnyURL() Matcher {
+func anyURL() Matcher {
 	return &anyURLMatcher{re: urlRegex}
 }
 
@@ -395,11 +396,43 @@ var (
 	customMatchers   = make(map[string]MatcherFactory)
 )
 
-// RegisterMatcher registers a custom matcher factory with the given name.
-// Once registered, the matcher can be used in expected files as {{name}} or {{name args}}.
+func isBuiltinMatcherName(name string) bool {
+	switch name {
+	case "anyString", "anyInt", "anyFloat", "anyBool", "anyValue",
+		"ignore", "anyUUID", "anyDateTime", "anyURL", "regex", "oneOf":
+		return true
+	default:
+		return false
+	}
+}
+
+func validateMatcherRegistration(name string, factory MatcherFactory) error {
+	if !matcherNamePattern.MatchString(name) {
+		return fmt.Errorf("invalid matcher name %q: %w", name, errInvalidMatcherName)
+	}
+
+	if factory == nil {
+		return fmt.Errorf("matcher %q: %w", name, errNilMatcherFactory)
+	}
+
+	if isBuiltinMatcherName(name) {
+		return fmt.Errorf("matcher %q: %w", name, errBuiltinMatcherName)
+	}
+
+	return nil
+}
+
+// RegisterMatcher registers a custom matcher factory with the given name in
+// the global registry. Once registered, the matcher can be used in expected
+// files as {{name}} or {{name args}}.
 //
-// Registration should typically happen in TestMain or an init function
-// to ensure matchers are available before tests run.
+// Prefer [WithMatcher] for per-assertion scoped matchers in parallel tests.
+// Registration with RegisterMatcher should typically happen in TestMain or an
+// init function to ensure matchers are available before tests run.
+//
+// RegisterMatcher panics if name does not match ^[A-Za-z_][A-Za-z0-9_-]*$, if
+// factory is nil, or if name matches a built-in matcher. Registering the same
+// valid name more than once overwrites the previous registration.
 //
 // Example without arguments:
 //
@@ -421,6 +454,11 @@ var (
 //
 // Custom matchers must implement the [Matcher] interface.
 func RegisterMatcher(name string, factory MatcherFactory) {
+	err := validateMatcherRegistration(name, factory)
+	if err != nil {
+		panic("testastic: " + err.Error())
+	}
+
 	customMatchersMu.Lock()
 	defer customMatchersMu.Unlock()
 
@@ -436,67 +474,106 @@ func getCustomMatcherFactory(name string) (MatcherFactory, bool) {
 	return factory, ok
 }
 
+func lookupCustomMatcherFactory(name string, scoped map[string]MatcherFactory) (MatcherFactory, bool) {
+	if factory, ok := scoped[name]; ok {
+		return factory, true
+	}
+
+	return getCustomMatcherFactory(name)
+}
+
 // parseMatcher creates a Matcher from a template expression.
 // The expression is the content between {{ and }}, without the braces.
-func parseMatcher(expr string) (Matcher, error) {
+// Built-in matchers are always resolved first, followed by scoped matchers
+// from [WithMatcher] and finally global matchers from [RegisterMatcher].
+func parseMatcher(expr string, scoped map[string]MatcherFactory) (Matcher, error) {
+	if m, handled, err := parseBuiltinMatcher(expr); handled {
+		return m, err
+	}
+
+	name, args, _ := strings.Cut(expr, " ")
+
+	factory, ok := lookupCustomMatcherFactory(name, scoped)
+	if !ok {
+		return nil, fmt.Errorf("unknown matcher expression %q: %w", expr, errUnknownMatcher)
+	}
+
+	m, err := factory(args)
+	if err != nil {
+		return nil, err
+	}
+
+	if isNilReceiver(m) {
+		return nil, fmt.Errorf("matcher %q: %w", name, errNilMatcher)
+	}
+
+	return m, nil
+}
+
+func parseBuiltinMatcher(expr string) (Matcher, bool, error) {
 	switch expr {
 	case "anyString":
-		return AnyString(), nil
+		return anyString(), true, nil
 	case "anyInt":
-		return AnyInt(), nil
+		return anyInt(), true, nil
 	case "anyFloat":
-		return AnyFloat(), nil
+		return anyFloat(), true, nil
 	case "anyBool":
-		return AnyBool(), nil
+		return anyBool(), true, nil
 	case "anyValue":
-		return AnyValue(), nil
+		return anyValue(), true, nil
 	case "ignore":
-		return Ignore(), nil
+		return ignore(), true, nil
 	case "anyUUID":
-		return AnyUUID(), nil
+		return anyUUID(), true, nil
 	case "anyDateTime":
-		return AnyDateTime(), nil
+		return anyDateTime(), true, nil
 	case "anyURL":
-		return AnyURL(), nil
+		return anyURL(), true, nil
+	case "regex":
+		return nil, true, fmt.Errorf("invalid regex matcher %q: %w", expr, errInvalidRegexSyntax)
+	case "oneOf":
+		return nil, true, fmt.Errorf("invalid oneOf matcher %q: %w", expr, errInvalidOneOfSyntax)
 	}
 
-	if factory, ok := getCustomMatcherFactory(expr); ok {
-		return factory("")
+	if strings.HasPrefix(expr, "regex ") {
+		m, err := parseRegexMatcher(expr)
+
+		return m, true, err
 	}
 
-	const matcherArgParts = 2 // Splits "name args" into at most [name, args].
+	if strings.HasPrefix(expr, "oneOf ") {
+		m, err := parseOneOfMatcher(expr)
 
-	parts := strings.SplitN(expr, " ", matcherArgParts)
-	if len(parts) == matcherArgParts {
-		if factory, ok := getCustomMatcherFactory(parts[0]); ok {
-			return factory(parts[1])
-		}
+		return m, true, err
 	}
 
-	if len(expr) > 6 && expr[:6] == "regex " {
-		pattern, ok := extractBacktickArgValue(expr[6:])
-		if ok {
-			return Regex(pattern)
-		}
+	return nil, false, nil
+}
 
-		pattern, ok = extractQuotedArgValue(expr[6:])
-		if ok {
-			return Regex(pattern)
-		}
+func parseRegexMatcher(expr string) (Matcher, error) {
+	arg := expr[len("regex "):]
 
-		return nil, fmt.Errorf("invalid regex matcher %q: %w", expr, errInvalidRegexSyntax)
+	pattern, ok := extractBacktickArgValue(arg)
+	if ok {
+		return regex(pattern)
 	}
 
-	if len(expr) > 6 && expr[:6] == "oneOf " {
-		values := extractQuotedArgs(expr[6:])
-		if len(values) > 0 {
-			return OneOf(values...), nil
-		}
-
-		return nil, fmt.Errorf("invalid oneOf matcher %q: %w", expr, errInvalidOneOfSyntax)
+	pattern, ok = extractQuotedArgValue(arg)
+	if ok {
+		return regex(pattern)
 	}
 
-	return nil, fmt.Errorf("unknown matcher expression %q: %w", expr, errUnknownMatcher)
+	return nil, fmt.Errorf("invalid regex matcher %q: %w", expr, errInvalidRegexSyntax)
+}
+
+func parseOneOfMatcher(expr string) (Matcher, error) {
+	values := extractQuotedArgs(expr[len("oneOf "):])
+	if len(values) > 0 {
+		return oneOf(values...), nil
+	}
+
+	return nil, fmt.Errorf("invalid oneOf matcher %q: %w", expr, errInvalidOneOfSyntax)
 }
 
 func extractBacktickArgValue(s string) (string, bool) {

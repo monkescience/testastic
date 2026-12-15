@@ -90,7 +90,17 @@ Expected files support template matchers for dynamic values:
 
 ### Custom Matchers
 
-Register custom matchers for domain-specific validation:
+Scope a custom matcher to a single assertion with `WithMatcher` (recommended for parallel tests):
+
+```go
+testastic.AssertJSON(t, expected, actual,
+    testastic.WithMatcher("orderID", func(args string) (testastic.Matcher, error) {
+        return &orderIDMatcher{}, nil
+    }),
+)
+```
+
+Or register a global matcher once in `TestMain` with `RegisterMatcher`:
 
 ```go
 testastic.RegisterMatcher("orderID", func(args string) (testastic.Matcher, error) {

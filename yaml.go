@@ -3,7 +3,6 @@ package testastic
 import (
 	"fmt"
 	"regexp"
-	"strings"
 	"testing"
 
 	"github.com/goccy/go-yaml"
@@ -22,17 +21,14 @@ import (
 func AssertYAML(tb testing.TB, expectedFile string, actual any, opts ...DocumentOption) {
 	tb.Helper()
 
-	actualBytes, err := toYAMLBytes(actual)
-	if err != nil {
-		tb.Fatalf("testastic: failed to convert actual to bytes: %v", err)
-
+	cfg := newConfig(opts)
+	if !validateDocumentConfig(tb, "AssertYAML", assertYAML, cfg) {
 		return
 	}
 
-	cfg := newConfig(opts)
-
-	if unsupported := cfg.validateOptions(assertYAML); len(unsupported) > 0 {
-		tb.Fatalf("testastic: unsupported options for AssertYAML: %s", strings.Join(unsupported, ", "))
+	actualBytes, err := toYAMLBytes(actual)
+	if err != nil {
+		tb.Fatalf("testastic: failed to convert actual to bytes: %v", err)
 
 		return
 	}
@@ -41,7 +37,7 @@ func AssertYAML(tb testing.TB, expectedFile string, actual any, opts ...Document
 		return
 	}
 
-	expected, err := parseExpectedYAMLFile(expectedFile)
+	expected, err := parseExpectedYAMLFile(expectedFile, cfg.Matchers)
 	if err != nil {
 		tb.Fatalf("testastic: %v", err)
 

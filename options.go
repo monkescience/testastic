@@ -1,11 +1,13 @@
 package testastic
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"slices"
 	"strings"
+	"testing"
 )
 
 // assertType identifies which assertion function is being called.
@@ -20,7 +22,8 @@ type optionMeta struct {
 // DocumentOption configures the behavior of document assertions ([AssertJSON],
 // [AssertYAML], [AssertHTML], [AssertFile], and their Require counterparts).
 // Use the provided option constructors (such as [IgnoreFields],
-// [IgnoreArrayOrder], [WithMessage], and [WithMessagef]) to create options.
+// [IgnoreArrayOrder], [WithMatcher], [WithMessage], and [WithMessagef]) to
+// create options.
 type DocumentOption interface {
 	applyDocument(cfg *config)
 }
@@ -83,6 +86,9 @@ type config struct {
 	IgnoredAttributes     []string
 	IgnoredAttributePaths []string
 
+	Matchers      map[string]MatcherFactory
+	MatcherErrors []error
+
 	// applied tracks which options were set for validation.
 	applied []optionMeta
 }
@@ -109,6 +115,32 @@ func WithMessage(msg string) MessageOption {
 // Require counterparts.
 func WithMessagef(format string, args ...any) MessageOption {
 	return messageOption{message: fmt.Sprintf(format, args...)}
+}
+
+// WithMatcher registers a custom matcher scoped to a single document assertion
+// call without mutating the global registry. Repeated calls with different
+// names accumulate, and repeated calls with the same name use last-wins
+// semantics. Scoped matchers take precedence over global matchers registered
+// with [RegisterMatcher].
+//
+// Passing an invalid name (must match ^[A-Za-z_][A-Za-z0-9_-]*$, same rules as
+// [RegisterMatcher]), a nil factory, or a built-in matcher name fails the
+// assertion fatally.
+func WithMatcher(name string, factory MatcherFactory) DocumentOption {
+	return documentOptionFunc(func(c *config) {
+		err := validateMatcherRegistration(name, factory)
+		if err != nil {
+			c.MatcherErrors = append(c.MatcherErrors, err)
+
+			return
+		}
+
+		if c.Matchers == nil {
+			c.Matchers = make(map[string]MatcherFactory)
+		}
+
+		c.Matchers[name] = factory
+	})
 }
 
 // IgnoreFields excludes the specified fields from comparison.
@@ -275,6 +307,24 @@ func newAssertConfig(opts []AssertOption) *assertConfig {
 	}
 
 	return cfg
+}
+
+func validateDocumentConfig(tb testing.TB, assertName string, target assertType, cfg *config) bool {
+	tb.Helper()
+
+	if len(cfg.MatcherErrors) > 0 {
+		tb.Fatalf("testastic: invalid matcher option for %s: %v", assertName, errors.Join(cfg.MatcherErrors...))
+
+		return false
+	}
+
+	if unsupported := cfg.validateOptions(target); len(unsupported) > 0 {
+		tb.Fatalf("testastic: unsupported options for %s: %s", assertName, strings.Join(unsupported, ", "))
+
+		return false
+	}
+
+	return true
 }
 
 func newConfig(opts []DocumentOption) *config {

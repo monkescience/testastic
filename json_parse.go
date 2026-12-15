@@ -55,17 +55,17 @@ func (jsonMatcherPreparer) prepare(source string) (preparedMatcherSource, error)
 }
 
 // parseExpectedJSONFile reads and parses an expected file, replacing template expressions with matchers.
-func parseExpectedJSONFile(path string) (*expectedJSON, error) {
+func parseExpectedJSONFile(path string, scoped map[string]MatcherFactory) (*expectedJSON, error) {
 	content, err := os.ReadFile(path) //nolint:gosec // Path is controlled by test code.
 	if err != nil {
 		return nil, fmt.Errorf("failed to read expected file: %w", err)
 	}
 
-	return parseExpectedJSONString(string(content))
+	return parseExpectedJSONString(string(content), scoped)
 }
 
-func parseExpectedJSONString(content string) (*expectedJSON, error) {
-	program, err := compileMatcherProgram(content, jsonMatcherPreparer{})
+func parseExpectedJSONString(content string, scoped map[string]MatcherFactory) (*expectedJSON, error) {
+	program, err := compileMatcherProgram(content, jsonMatcherPreparer{}, scoped)
 	if err != nil {
 		compileErr, ok := errors.AsType[*matcherCompileError](err)
 		if ok {

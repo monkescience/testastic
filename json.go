@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 	"testing"
 )
 
@@ -26,17 +25,14 @@ var (
 func AssertJSON(tb testing.TB, expectedFile string, actual any, opts ...DocumentOption) {
 	tb.Helper()
 
-	actualBytes, err := toBytes(actual)
-	if err != nil {
-		tb.Fatalf("testastic: failed to convert actual to bytes: %v", err)
-
+	cfg := newConfig(opts)
+	if !validateDocumentConfig(tb, "AssertJSON", assertJSON, cfg) {
 		return
 	}
 
-	cfg := newConfig(opts)
-
-	if unsupported := cfg.validateOptions(assertJSON); len(unsupported) > 0 {
-		tb.Fatalf("testastic: unsupported options for AssertJSON: %s", strings.Join(unsupported, ", "))
+	actualBytes, err := toBytes(actual)
+	if err != nil {
+		tb.Fatalf("testastic: failed to convert actual to bytes: %v", err)
 
 		return
 	}
@@ -45,7 +41,7 @@ func AssertJSON(tb testing.TB, expectedFile string, actual any, opts ...Document
 		return
 	}
 
-	expected, err := parseExpectedJSONFile(expectedFile)
+	expected, err := parseExpectedJSONFile(expectedFile, cfg.Matchers)
 	if err != nil {
 		tb.Fatalf("testastic: %v", err)
 
