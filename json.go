@@ -17,7 +17,7 @@ import (
 //	testastic.AssertJSON(t, "testdata/user.expected.json", resp.Body)
 //	testastic.AssertJSON(t, "testdata/user.expected.json", myUser)
 //	testastic.AssertJSON(t, "testdata/user.expected.json", jsonBytes)
-func AssertJSON[T any](tb testing.TB, expectedFile string, actual T, opts ...Option) {
+func AssertJSON[T any](tb testing.TB, expectedFile string, actual T, opts ...DocumentOption) {
 	tb.Helper()
 
 	actualBytes, err := toBytes(actual)

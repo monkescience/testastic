@@ -2,6 +2,7 @@ package testastic
 
 import (
 	"flag"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -10,22 +11,61 @@ import (
 // assertType identifies which assertion function is being called.
 type assertType string
 
-const (
-	assertJSON assertType = "json"
-	assertYAML assertType = "yaml"
-	assertHTML assertType = "html"
-	assertFile assertType = "file"
-)
-
 // optionMeta records which option was applied and which assertion types support it.
 type optionMeta struct {
 	name        string
 	supportedBy []assertType
 }
 
-// Option configures the behavior of assertion functions.
-// Use the provided option constructors (IgnoreFields, IgnoreArrayOrder, etc.) to create options.
-type Option func(*config)
+// DocumentOption configures the behavior of document assertions ([AssertJSON],
+// [AssertYAML], [AssertHTML], and [AssertFile]).
+// Use the provided option constructors (such as [IgnoreFields],
+// [IgnoreArrayOrder], [WithMessage], and [WithMessagef]) to create options.
+type DocumentOption interface {
+	applyDocument(cfg *config)
+}
+
+// AssertOption configures the behavior of general and collection assertions
+// (such as [Equal], [NoError], and [Len]).
+// Use [WithMessage] or [WithMessagef] to attach failure context.
+type AssertOption interface {
+	applyAssert(cfg *assertConfig)
+}
+
+// MessageOption attaches a custom failure message to document assertions
+// ([DocumentOption]), eventual assertions ([EventuallyOption]), and general or
+// collection assertions ([AssertOption]).
+type MessageOption interface {
+	DocumentOption
+	EventuallyOption
+	AssertOption
+}
+
+type documentOptionFunc func(*config)
+
+func (f documentOptionFunc) applyDocument(cfg *config) {
+	f(cfg)
+}
+
+type messageOption struct {
+	message string
+}
+
+func (o messageOption) applyDocument(cfg *config) {
+	cfg.Message = o.message
+}
+
+func (o messageOption) applyEventually(cfg *eventuallyConfig) {
+	cfg.Message = o.message
+}
+
+func (o messageOption) applyAssert(cfg *assertConfig) {
+	cfg.message = o.message
+}
+
+type assertConfig struct {
+	message string
+}
 
 // config holds all configuration for assertion comparison.
 // Shared fields apply to all assertion types. HTML-specific fields
@@ -47,10 +87,202 @@ type config struct {
 	applied []optionMeta
 }
 
-func newConfig(opts []Option) *config {
-	cfg := &config{Update: shouldUpdate()}
+const (
+	assertJSON assertType = "json"
+	assertYAML assertType = "yaml"
+	assertHTML assertType = "html"
+	assertFile assertType = "file"
+)
+
+// WithMessage attaches a custom message to an assertion failure.
+// The message is stored verbatim without printf formatting, preserving literal
+// percent signs. It works with document, eventual, general, and collection
+// assertions.
+func WithMessage(msg string) MessageOption {
+	return messageOption{message: msg}
+}
+
+// WithMessagef formats a custom message for an assertion failure using
+// [fmt.Sprintf]. Formatting happens eagerly on every call, even when the
+// assertion passes, so go vet can validate format verbs and arguments. It
+// works with document, eventual, general, and collection assertions.
+func WithMessagef(format string, args ...any) MessageOption {
+	return messageOption{message: fmt.Sprintf(format, args...)}
+}
+
+// IgnoreFields excludes the specified fields from comparison.
+// Fields can be specified by name (matches at any depth) or by full path.
+//
+// By name (matches all occurrences):
+//
+//	IgnoreFields("id", "timestamp")  // ignores all "id" and "timestamp" fields
+//
+// By path (matches specific locations):
+//
+//	IgnoreFields("$.user.id", "$.metadata.createdAt")
+//
+// Path format uses JSONPath-like syntax:
+//   - $ represents the root
+//   - .field accesses object properties
+//   - [0] accesses array elements
+func IgnoreFields(fields ...string) DocumentOption {
+	return documentOptionFunc(func(c *config) {
+		c.IgnoredFields = append(c.IgnoredFields, fields...)
+		c.applied = append(c.applied, optionMeta{
+			name:        "IgnoreFields",
+			supportedBy: []assertType{assertJSON, assertYAML, assertHTML},
+		})
+	})
+}
+
+// IgnoreArrayOrder makes array comparison order-insensitive globally.
+// When enabled, arrays are compared as sets: [1, 2, 3] equals [3, 1, 2].
+//
+// Use [IgnoreArrayOrderAt] to apply order-insensitive comparison
+// only at specific paths.
+func IgnoreArrayOrder() DocumentOption {
+	return documentOptionFunc(func(c *config) {
+		c.IgnoreArrayOrder = true
+		c.applied = append(c.applied, optionMeta{
+			name:        "IgnoreArrayOrder",
+			supportedBy: []assertType{assertJSON, assertYAML},
+		})
+	})
+}
+
+// IgnoreArrayOrderAt makes array comparison order-insensitive at the specified path.
+// Unlike [IgnoreArrayOrder], this only affects arrays at the given path.
+//
+// Path format uses JSONPath-like syntax:
+//
+//	IgnoreArrayOrderAt("$.items")           // root-level items array
+//	IgnoreArrayOrderAt("$.users[0].roles")  // nested array
+//
+// The option also applies to nested arrays within the specified path.
+func IgnoreArrayOrderAt(path string) DocumentOption {
+	return documentOptionFunc(func(c *config) {
+		c.IgnoreArrayOrderPaths = append(c.IgnoreArrayOrderPaths, path)
+		c.applied = append(c.applied, optionMeta{
+			name:        "IgnoreArrayOrderAt",
+			supportedBy: []assertType{assertJSON, assertYAML},
+		})
+	})
+}
+
+// Update forces updating the expected file with the actual value.
+// This is equivalent to running tests with the -update flag or
+// setting TESTASTIC_UPDATE=true.
+//
+// Use this option when you need to programmatically update expected files:
+//
+//	if shouldUpdateGoldenFiles {
+//	    testastic.AssertJSON(t, expected, actual, testastic.Update())
+//	}
+func Update() DocumentOption {
+	return documentOptionFunc(func(c *config) {
+		c.Update = true
+	})
+}
+
+// IgnoreHTMLComments excludes HTML comment nodes (<!-- ... -->) from comparison.
+func IgnoreHTMLComments() DocumentOption {
+	return documentOptionFunc(func(c *config) {
+		c.IgnoreComments = true
+		c.applied = append(c.applied, optionMeta{
+			name:        "IgnoreHTMLComments",
+			supportedBy: []assertType{assertHTML},
+		})
+	})
+}
+
+// PreserveWhitespace disables whitespace normalization in HTML comparison.
+func PreserveWhitespace() DocumentOption {
+	return documentOptionFunc(func(c *config) {
+		c.PreserveWhitespace = true
+		c.applied = append(c.applied, optionMeta{
+			name:        "PreserveWhitespace",
+			supportedBy: []assertType{assertHTML},
+		})
+	})
+}
+
+// IgnoreChildOrder makes child element comparison order-insensitive globally in HTML.
+// Child elements are compared as sets rather than sequences.
+func IgnoreChildOrder() DocumentOption {
+	return documentOptionFunc(func(c *config) {
+		c.IgnoreArrayOrder = true
+		c.applied = append(c.applied, optionMeta{
+			name:        "IgnoreChildOrder",
+			supportedBy: []assertType{assertHTML},
+		})
+	})
+}
+
+// IgnoreChildOrderAt makes child element comparison order-insensitive at the specified HTML path.
+func IgnoreChildOrderAt(path string) DocumentOption {
+	return documentOptionFunc(func(c *config) {
+		c.IgnoreArrayOrderPaths = append(c.IgnoreArrayOrderPaths, path)
+		c.applied = append(c.applied, optionMeta{
+			name:        "IgnoreChildOrderAt",
+			supportedBy: []assertType{assertHTML},
+		})
+	})
+}
+
+// IgnoreElements excludes elements matching the specified tag names from HTML comparison.
+// Tag matching is case-insensitive.
+func IgnoreElements(tags ...string) DocumentOption {
+	return documentOptionFunc(func(c *config) {
+		c.IgnoredElements = append(c.IgnoredElements, tags...)
+		c.applied = append(c.applied, optionMeta{
+			name:        "IgnoreElements",
+			supportedBy: []assertType{assertHTML},
+		})
+	})
+}
+
+// IgnoreAttributes excludes the specified attribute names from HTML comparison globally.
+func IgnoreAttributes(attrs ...string) DocumentOption {
+	return documentOptionFunc(func(c *config) {
+		c.IgnoredAttributes = append(c.IgnoredAttributes, attrs...)
+		c.applied = append(c.applied, optionMeta{
+			name:        "IgnoreAttributes",
+			supportedBy: []assertType{assertHTML},
+		})
+	})
+}
+
+// IgnoreAttributeAt excludes a specific attribute at a given HTML path.
+// Format: "path@attribute", e.g., "html > body > div@class".
+func IgnoreAttributeAt(pathAttr string) DocumentOption {
+	return documentOptionFunc(func(c *config) {
+		c.IgnoredAttributePaths = append(c.IgnoredAttributePaths, pathAttr)
+		c.applied = append(c.applied, optionMeta{
+			name:        "IgnoreAttributeAt",
+			supportedBy: []assertType{assertHTML},
+		})
+	})
+}
+
+func newAssertConfig(opts []AssertOption) *assertConfig {
+	cfg := &assertConfig{}
+
 	for _, opt := range opts {
-		opt(cfg)
+		if opt != nil {
+			opt.applyAssert(cfg)
+		}
+	}
+
+	return cfg
+}
+
+func newConfig(opts []DocumentOption) *config {
+	cfg := &config{Update: shouldUpdate()}
+
+	for _, opt := range opts {
+		if opt != nil {
+			opt.applyDocument(cfg)
+		}
 	}
 
 	return cfg
@@ -168,170 +400,4 @@ func shouldUpdate() bool {
 	}
 
 	return false
-}
-
-// IgnoreFields excludes the specified fields from comparison.
-// Fields can be specified by name (matches at any depth) or by full path.
-//
-// By name (matches all occurrences):
-//
-//	IgnoreFields("id", "timestamp")  // ignores all "id" and "timestamp" fields
-//
-// By path (matches specific locations):
-//
-//	IgnoreFields("$.user.id", "$.metadata.createdAt")
-//
-// Path format uses JSONPath-like syntax:
-//   - $ represents the root
-//   - .field accesses object properties
-//   - [0] accesses array elements
-func IgnoreFields(fields ...string) Option {
-	return func(c *config) {
-		c.IgnoredFields = append(c.IgnoredFields, fields...)
-		c.applied = append(c.applied, optionMeta{
-			name:        "IgnoreFields",
-			supportedBy: []assertType{assertJSON, assertYAML, assertHTML},
-		})
-	}
-}
-
-// IgnoreArrayOrder makes array comparison order-insensitive globally.
-// When enabled, arrays are compared as sets: [1, 2, 3] equals [3, 1, 2].
-//
-// Use [IgnoreArrayOrderAt] to apply order-insensitive comparison
-// only at specific paths.
-func IgnoreArrayOrder() Option {
-	return func(c *config) {
-		c.IgnoreArrayOrder = true
-		c.applied = append(c.applied, optionMeta{
-			name:        "IgnoreArrayOrder",
-			supportedBy: []assertType{assertJSON, assertYAML},
-		})
-	}
-}
-
-// IgnoreArrayOrderAt makes array comparison order-insensitive at the specified path.
-// Unlike [IgnoreArrayOrder], this only affects the array at the given path.
-//
-// Path format uses JSONPath-like syntax:
-//
-//	IgnoreArrayOrderAt("$.items")          // root-level items array
-//	IgnoreArrayOrderAt("$.users[0].roles") // roles array in first user
-//
-// The option also applies to nested arrays within the specified path.
-func IgnoreArrayOrderAt(path string) Option {
-	return func(c *config) {
-		c.IgnoreArrayOrderPaths = append(c.IgnoreArrayOrderPaths, path)
-		c.applied = append(c.applied, optionMeta{
-			name:        "IgnoreArrayOrderAt",
-			supportedBy: []assertType{assertJSON, assertYAML},
-		})
-	}
-}
-
-// Update forces updating the expected file with the actual value.
-// This is equivalent to running tests with the -update flag or
-// setting TESTASTIC_UPDATE=true.
-//
-// Use this option when you need to programmatically update expected files:
-//
-//	if shouldUpdateGoldenFiles {
-//	    testastic.AssertJSON(t, expected, actual, testastic.Update())
-//	}
-func Update() Option {
-	return func(c *config) {
-		c.Update = true
-	}
-}
-
-// Message adds a custom message to the assertion failure output.
-// This helps identify which assertion failed when a test has multiple assertions.
-//
-//	testastic.AssertJSON(t, expected, actual,
-//	    testastic.Message("user creation response"),
-//	)
-func Message(msg string) Option {
-	return func(c *config) {
-		c.Message = msg
-	}
-}
-
-// IgnoreHTMLComments excludes HTML comment nodes (<!-- ... -->) from comparison.
-func IgnoreHTMLComments() Option {
-	return func(c *config) {
-		c.IgnoreComments = true
-		c.applied = append(c.applied, optionMeta{
-			name:        "IgnoreHTMLComments",
-			supportedBy: []assertType{assertHTML},
-		})
-	}
-}
-
-// PreserveWhitespace disables whitespace normalization in HTML comparison.
-func PreserveWhitespace() Option {
-	return func(c *config) {
-		c.PreserveWhitespace = true
-		c.applied = append(c.applied, optionMeta{
-			name:        "PreserveWhitespace",
-			supportedBy: []assertType{assertHTML},
-		})
-	}
-}
-
-// IgnoreChildOrder makes child element comparison order-insensitive globally in HTML.
-// Child elements are compared as sets rather than sequences.
-func IgnoreChildOrder() Option {
-	return func(c *config) {
-		c.IgnoreArrayOrder = true
-		c.applied = append(c.applied, optionMeta{
-			name:        "IgnoreChildOrder",
-			supportedBy: []assertType{assertHTML},
-		})
-	}
-}
-
-// IgnoreChildOrderAt makes child element comparison order-insensitive at the specified HTML path.
-func IgnoreChildOrderAt(path string) Option {
-	return func(c *config) {
-		c.IgnoreArrayOrderPaths = append(c.IgnoreArrayOrderPaths, path)
-		c.applied = append(c.applied, optionMeta{
-			name:        "IgnoreChildOrderAt",
-			supportedBy: []assertType{assertHTML},
-		})
-	}
-}
-
-// IgnoreElements excludes elements matching the specified tag names from HTML comparison.
-// Tag matching is case-insensitive.
-func IgnoreElements(tags ...string) Option {
-	return func(c *config) {
-		c.IgnoredElements = append(c.IgnoredElements, tags...)
-		c.applied = append(c.applied, optionMeta{
-			name:        "IgnoreElements",
-			supportedBy: []assertType{assertHTML},
-		})
-	}
-}
-
-// IgnoreAttributes excludes the specified attribute names from HTML comparison globally.
-func IgnoreAttributes(attrs ...string) Option {
-	return func(c *config) {
-		c.IgnoredAttributes = append(c.IgnoredAttributes, attrs...)
-		c.applied = append(c.applied, optionMeta{
-			name:        "IgnoreAttributes",
-			supportedBy: []assertType{assertHTML},
-		})
-	}
-}
-
-// IgnoreAttributeAt excludes a specific attribute at a given HTML path.
-// The pathAttr format is "path@attribute", e.g., "html > body > div@class".
-func IgnoreAttributeAt(pathAttr string) Option {
-	return func(c *config) {
-		c.IgnoredAttributePaths = append(c.IgnoredAttributePaths, pathAttr)
-		c.applied = append(c.applied, optionMeta{
-			name:        "IgnoreAttributeAt",
-			supportedBy: []assertType{assertHTML},
-		})
-	}
 }

@@ -835,7 +835,7 @@ func TestAssertHTML(t *testing.T) {
 
 		// when: asserting with a custom message
 		testastic.AssertHTML(mt, "testdata/html/wrong_tag.html", `<div><p>Content</p></div>`,
-			testastic.Message("custom html message"))
+			testastic.WithMessage("custom html message"))
 
 		// then: the failure includes the custom message
 		if !mt.failed {

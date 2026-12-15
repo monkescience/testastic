@@ -165,6 +165,61 @@ func TestEventually(t *testing.T) {
 			t.Errorf("expected timeout before polling interval, took %v", elapsed)
 		}
 	})
+
+	t.Run("with formatted message and nil option", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a condition that never succeeds with nil and formatted message options
+		mt := &mockT{}
+
+		// when: calling Eventually with nil, WithMessage, and WithMessagef
+		testastic.Eventually(mt, func() bool {
+			return false
+		}, 30*time.Millisecond,
+			nil,
+			testastic.WithInterval(10*time.Millisecond),
+			testastic.WithMessage("first"),
+			testastic.WithMessagef("attempt %d%% failed", 100),
+		)
+
+		// then: the failure includes the last formatted message
+		if !mt.failed {
+			t.Fatal("expected Eventually to fail")
+		}
+
+		if !strings.Contains(mt.message, "\n    message:  attempt 100% failed") {
+			t.Errorf("expected formatted message, got: %s", mt.message)
+		}
+
+		if strings.Contains(mt.message, "first") {
+			t.Errorf("expected earlier message to be overwritten, got: %s", mt.message)
+		}
+	})
+
+	t.Run("invalid timeout includes message", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a non-positive timeout and a custom message
+		mt := &mockT{}
+
+		// when: calling Eventually with zero timeout and WithMessage
+		testastic.Eventually(mt, func() bool {
+			return true
+		}, 0, testastic.WithMessage("invalid timeout context"))
+
+		// then: the invalid timeout failure includes the message
+		if !mt.failed {
+			t.Fatal("expected Eventually to fail")
+		}
+
+		if !strings.Contains(mt.message, "timeout must be greater than zero") {
+			t.Errorf("expected invalid timeout error, got: %s", mt.message)
+		}
+
+		if !strings.Contains(mt.message, "\n    message:  invalid timeout context") {
+			t.Errorf("expected message on invalid timeout, got: %s", mt.message)
+		}
+	})
 }
 
 func TestEventuallyTrue(t *testing.T) {

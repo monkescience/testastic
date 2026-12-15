@@ -104,7 +104,7 @@ func TestAssertFile(t *testing.T) {
 		mt := &mockT{}
 
 		// when: asserting with custom message
-		testastic.AssertFile(mt, "testdata/file/with_message.txt", "actual", testastic.Message("custom error message"))
+		testastic.AssertFile(mt, "testdata/file/with_message.txt", "actual", testastic.WithMessage("custom error message"))
 
 		// then: failure includes custom message
 		if !mt.failed {
@@ -247,7 +247,7 @@ func TestAssertFile_UnsupportedOptions(t *testing.T) {
 		// when: asserting with Message option
 		// then: the test passes without unsupported option error
 		testastic.AssertFile(t, "testdata/file/exact_match_supported_options.txt", "line a\nline b\nline c\n",
-			testastic.Message("custom message"))
+			testastic.WithMessage("custom message"))
 	})
 }
 

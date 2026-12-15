@@ -16,7 +16,7 @@ func BenchmarkFileAssertions(b *testing.B) {
 		prefix string
 		item   string
 		suffix string
-		assert func(testing.TB, string, []byte, ...testastic.Option)
+		assert func(testing.TB, string, []byte, ...testastic.DocumentOption)
 	}{
 		{"JSON", "[", `{"name":"value","active":true},`, "]", testastic.AssertJSON[[]byte]},
 		{"YAML", "", "- name: value\n  active: true\n", "", testastic.AssertYAML[[]byte]},

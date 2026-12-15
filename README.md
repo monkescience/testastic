@@ -115,7 +115,8 @@ AssertJSON(t, expected, actual, IgnoreArrayOrder())
 AssertJSON(t, expected, actual, IgnoreArrayOrderAt("$.items"))
 
 // Add context to failure messages
-AssertJSON(t, expected, actual, Message("user creation response"))
+AssertJSON(t, expected, actual, WithMessage("user creation response"))
+AssertJSON(t, expected, actual, WithMessagef("user %d response", userID))
 
 // Force update expected file programmatically
 AssertJSON(t, expected, actual, Update())
@@ -149,6 +150,13 @@ disables them by default, and `TERM=dumb` disables them. `NO_COLOR` takes
 precedence over the other settings.
 
 ## General Assertions
+
+General and collection assertions also accept `WithMessage` and `WithMessagef` options:
+
+```go
+testastic.Equal(t, want, got, testastic.WithMessagef("user %d status", userID))
+testastic.NoError(t, err, testastic.WithMessage("fetch user"))
+```
 
 ### Equality
 

@@ -19,7 +19,7 @@ import (
 //	testastic.AssertYAML(t, "testdata/config.expected.yaml", configBytes)
 //	testastic.AssertYAML(t, "testdata/config.expected.yaml", myConfig)
 //	testastic.AssertYAML(t, "testdata/config.expected.yaml", resp.Body)
-func AssertYAML[T any](tb testing.TB, expectedFile string, actual T, opts ...Option) {
+func AssertYAML[T any](tb testing.TB, expectedFile string, actual T, opts ...DocumentOption) {
 	tb.Helper()
 
 	actualBytes, err := toYAMLBytes(actual)

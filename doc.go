@@ -50,10 +50,11 @@
 // Configure comparison behavior with options:
 //
 //	testastic.AssertJSON(t, expected, actual,
-//	    testastic.IgnoreArrayOrder(),           // ignore order globally
-//	    testastic.IgnoreArrayOrderAt("$.items"), // ignore order at path
-//	    testastic.IgnoreFields("id", "timestamp"), // exclude fields
-//	    testastic.Message("user creation response"), // custom failure message
+//	    testastic.IgnoreArrayOrder(),               // ignore order globally
+//	    testastic.IgnoreArrayOrderAt("$.items"),    // ignore order at path
+//	    testastic.IgnoreFields("id", "timestamp"),  // exclude fields
+//	    testastic.WithMessage("user creation"),     // custom failure message
+//	    testastic.WithMessagef("user %d", userID),  // formatted failure message
 //	)
 //
 // # HTML-Specific Options
@@ -92,9 +93,12 @@
 //
 // # Basic Assertions
 //
-// General-purpose assertions for common test scenarios:
+// General-purpose assertions for common test scenarios. All general and
+// collection assertions accept optional [AssertOption] values via [WithMessage]
+// and [WithMessagef]:
 //
 //	testastic.Equal(t, expected, actual)
+//	testastic.Equal(t, expected, actual, testastic.WithMessagef("user %d name", id))
 //	testastic.NotEqual(t, unexpected, actual)
 //	testastic.DeepEqual(t, expected, actual)
 //
@@ -191,7 +195,7 @@
 //	    return service.HealthCheck()
 //	}, 3*time.Second)
 //
-// Configure polling with [WithInterval] and [WithMessage]:
+// Configure polling with [WithInterval], [WithMessage], and [WithMessagef]:
 //
 //	testastic.Eventually(t, condition, 5*time.Second,
 //	    testastic.WithInterval(50*time.Millisecond),

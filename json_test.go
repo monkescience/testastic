@@ -392,7 +392,7 @@ func TestAssertJSON(t *testing.T) {
 		actual := `{"name": "Bob", "age": 25}`
 
 		// when: asserting with a custom message
-		testastic.AssertJSON(mt, "testdata/json/mismatch.json", actual, testastic.Message("custom json message"))
+		testastic.AssertJSON(mt, "testdata/json/mismatch.json", actual, testastic.WithMessage("custom json message"))
 
 		// then: the failure includes the custom message
 		if !mt.failed {

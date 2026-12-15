@@ -16,7 +16,7 @@ var errUnsupportedFileType = errors.New("unsupported type, expected string, []by
 // Supports {{anyString}}, {{regex `pattern`}}, and other matchers inline within text.
 //
 // Supported actual types: string, []byte, or io.Reader.
-func AssertFile[T any](tb testing.TB, expectedFile string, actual T, opts ...Option) {
+func AssertFile[T any](tb testing.TB, expectedFile string, actual T, opts ...DocumentOption) {
 	tb.Helper()
 
 	actualStr, err := fileToString(actual)

@@ -17,14 +17,14 @@ const (
 
 // Len asserts that the collection has the expected length.
 // Works with slices, maps, strings, arrays, and channels.
-func Len(tb testing.TB, collection any, expected int) {
+func Len(tb testing.TB, collection any, expected int, opts ...AssertOption) {
 	tb.Helper()
 
 	actual := getLen(collection)
 	if actual == -1 {
 		tb.Fatalf(
-			"testastic: assertion failed\n\n  Len\n    error: cannot get length of %T",
-			collection,
+			"testastic: assertion failed\n\n  Len\n    error: cannot get length of %T%s",
+			collection, formatFailureMessage(opts),
 		)
 
 		return
@@ -32,22 +32,22 @@ func Len(tb testing.TB, collection any, expected int) {
 
 	if actual != expected {
 		tb.Errorf(
-			"testastic: assertion failed\n\n  Len\n    expected: %s\n    actual:   %s",
-			red(strconv.Itoa(expected)), green(strconv.Itoa(actual)),
+			"testastic: assertion failed\n\n  Len\n    expected: %s\n    actual:   %s%s",
+			red(strconv.Itoa(expected)), green(strconv.Itoa(actual)), formatFailureMessage(opts),
 		)
 	}
 }
 
 // Empty asserts that the collection is empty.
 // Works with slices, maps, strings, arrays, and channels.
-func Empty(tb testing.TB, collection any) {
+func Empty(tb testing.TB, collection any, opts ...AssertOption) {
 	tb.Helper()
 
 	length := getLen(collection)
 	if length == -1 {
 		tb.Fatalf(
-			"testastic: assertion failed\n\n  Empty\n    error: cannot get length of %T",
-			collection,
+			"testastic: assertion failed\n\n  Empty\n    error: cannot get length of %T%s",
+			collection, formatFailureMessage(opts),
 		)
 
 		return
@@ -55,22 +55,22 @@ func Empty(tb testing.TB, collection any) {
 
 	if length != 0 {
 		tb.Errorf(
-			"testastic: assertion failed\n\n  Empty\n    expected: %s\n    actual:   %s",
-			red("empty (length 0)"), green(fmt.Sprintf("length %d", length)),
+			"testastic: assertion failed\n\n  Empty\n    expected: %s\n    actual:   %s%s",
+			red("empty (length 0)"), green(fmt.Sprintf("length %d", length)), formatFailureMessage(opts),
 		)
 	}
 }
 
 // NotEmpty asserts that the collection is not empty.
 // Works with slices, maps, strings, arrays, and channels.
-func NotEmpty(tb testing.TB, collection any) {
+func NotEmpty(tb testing.TB, collection any, opts ...AssertOption) {
 	tb.Helper()
 
 	length := getLen(collection)
 	if length == -1 {
 		tb.Fatalf(
-			"testastic: assertion failed\n\n  NotEmpty\n    error: cannot get length of %T",
-			collection,
+			"testastic: assertion failed\n\n  NotEmpty\n    error: cannot get length of %T%s",
+			collection, formatFailureMessage(opts),
 		)
 
 		return
@@ -78,15 +78,15 @@ func NotEmpty(tb testing.TB, collection any) {
 
 	if length == 0 {
 		tb.Errorf(
-			"testastic: assertion failed\n\n  NotEmpty\n    expected: %s\n    actual:   %s",
-			red("non-empty"), green("empty (length 0)"),
+			"testastic: assertion failed\n\n  NotEmpty\n    expected: %s\n    actual:   %s%s",
+			red("non-empty"), green("empty (length 0)"), formatFailureMessage(opts),
 		)
 	}
 }
 
 // SliceContains asserts that a slice contains element using == comparison.
 // Reports a non-fatal error on failure, allowing the test to continue.
-func SliceContains[T comparable](tb testing.TB, slice []T, element T) {
+func SliceContains[T comparable](tb testing.TB, slice []T, element T, opts ...AssertOption) {
 	tb.Helper()
 
 	if slices.Contains(slice, element) {
@@ -94,31 +94,33 @@ func SliceContains[T comparable](tb testing.TB, slice []T, element T) {
 	}
 
 	tb.Errorf(
-		"testastic: assertion failed\n\n  SliceContains\n    slice:   %s\n    element: %s (not found)",
-		green(formatSlice(slice)), red(formatVal(element)),
+		"testastic: assertion failed\n\n  SliceContains\n    slice:   %s\n    element: %s (not found)%s",
+		green(formatSlice(slice)), red(formatVal(element)), formatFailureMessage(opts),
 	)
 }
 
 // SliceNotContains asserts that a slice does not contain element using == comparison.
-func SliceNotContains[T comparable](tb testing.TB, slice []T, element T) {
+func SliceNotContains[T comparable](tb testing.TB, slice []T, element T, opts ...AssertOption) {
 	tb.Helper()
 
 	if slices.Contains(slice, element) {
 		tb.Errorf(
-			"testastic: assertion failed\n\n  SliceNotContains\n    slice:   %s\n    element: %s (found)",
-			green(formatSlice(slice)), red(formatVal(element)),
+			"testastic: assertion failed\n\n  SliceNotContains\n    slice:   %s\n    element: %s (found)%s",
+			green(formatSlice(slice)), red(formatVal(element)), formatFailureMessage(opts),
 		)
 	}
 }
 
 // SliceEqual asserts that two slices are equal (same length and elements in same order).
-func SliceEqual[T comparable](tb testing.TB, expected, actual []T) {
+func SliceEqual[T comparable](tb testing.TB, expected, actual []T, opts ...AssertOption) {
 	tb.Helper()
 
 	if len(expected) != len(actual) {
 		tb.Errorf(
-			"testastic: assertion failed\n\n  SliceEqual\n    expected: %s (len %d)\n    actual:   %s (len %d)",
-			red(formatSlice(expected)), len(expected), green(formatSlice(actual)), len(actual),
+			"testastic: assertion failed\n\n  SliceEqual\n    expected: %s (len %d)\n    actual:   %s (len %d)%s",
+			red(formatSlice(expected)), len(expected),
+			green(formatSlice(actual)), len(actual),
+			formatFailureMessage(opts),
 		)
 
 		return
@@ -127,8 +129,8 @@ func SliceEqual[T comparable](tb testing.TB, expected, actual []T) {
 	for i := range expected {
 		if expected[i] != actual[i] {
 			tb.Errorf(
-				"testastic: assertion failed\n\n  SliceEqual\n    diff at [%d]: %s != %s",
-				i, red(formatVal(expected[i])), green(formatVal(actual[i])),
+				"testastic: assertion failed\n\n  SliceEqual\n    diff at [%d]: %s != %s%s",
+				i, red(formatVal(expected[i])), green(formatVal(actual[i])), formatFailureMessage(opts),
 			)
 
 			return
@@ -137,32 +139,32 @@ func SliceEqual[T comparable](tb testing.TB, expected, actual []T) {
 }
 
 // MapHasKey asserts that a map contains the given key using map index lookup.
-func MapHasKey[K comparable, V any](tb testing.TB, m map[K]V, key K) {
+func MapHasKey[K comparable, V any](tb testing.TB, m map[K]V, key K, opts ...AssertOption) {
 	tb.Helper()
 
 	if _, ok := m[key]; !ok {
 		tb.Errorf(
-			"testastic: assertion failed\n\n  MapHasKey\n    map: %s\n    key: %s (not found)",
-			green(formatMap(m)), red(formatVal(key)),
+			"testastic: assertion failed\n\n  MapHasKey\n    map: %s\n    key: %s (not found)%s",
+			green(formatMap(m)), red(formatVal(key)), formatFailureMessage(opts),
 		)
 	}
 }
 
 // MapNotHasKey asserts that a map does not contain the given key using map index lookup.
-func MapNotHasKey[K comparable, V any](tb testing.TB, m map[K]V, key K) {
+func MapNotHasKey[K comparable, V any](tb testing.TB, m map[K]V, key K, opts ...AssertOption) {
 	tb.Helper()
 
 	if _, ok := m[key]; ok {
 		tb.Errorf(
-			"testastic: assertion failed\n\n  MapNotHasKey\n    map: %s\n    key: %s (found)",
-			green(formatMap(m)), red(formatVal(key)),
+			"testastic: assertion failed\n\n  MapNotHasKey\n    map: %s\n    key: %s (found)%s",
+			green(formatMap(m)), red(formatVal(key)), formatFailureMessage(opts),
 		)
 	}
 }
 
 // MapHasValue asserts that a map contains the given value using == comparison.
 // Performs a linear scan of all map values.
-func MapHasValue[K comparable, V comparable](tb testing.TB, m map[K]V, value V) {
+func MapHasValue[K comparable, V comparable](tb testing.TB, m map[K]V, value V, opts ...AssertOption) {
 	tb.Helper()
 
 	for _, v := range m {
@@ -172,21 +174,21 @@ func MapHasValue[K comparable, V comparable](tb testing.TB, m map[K]V, value V) 
 	}
 
 	tb.Errorf(
-		"testastic: assertion failed\n\n  MapHasValue\n    map:   %s\n    value: %s (not found)",
-		green(formatMap(m)), red(formatVal(value)),
+		"testastic: assertion failed\n\n  MapHasValue\n    map:   %s\n    value: %s (not found)%s",
+		green(formatMap(m)), red(formatVal(value)), formatFailureMessage(opts),
 	)
 }
 
 // MapNotHasValue asserts that a map does not contain the given value using == comparison.
 // Performs a linear scan of all map values.
-func MapNotHasValue[K comparable, V comparable](tb testing.TB, m map[K]V, value V) {
+func MapNotHasValue[K comparable, V comparable](tb testing.TB, m map[K]V, value V, opts ...AssertOption) {
 	tb.Helper()
 
 	for _, v := range m {
 		if v == value {
 			tb.Errorf(
-				"testastic: assertion failed\n\n  MapNotHasValue\n    map:   %s\n    value: %s (found)",
-				green(formatMap(m)), red(formatVal(value)),
+				"testastic: assertion failed\n\n  MapNotHasValue\n    map:   %s\n    value: %s (found)%s",
+				green(formatMap(m)), red(formatVal(value)), formatFailureMessage(opts),
 			)
 
 			return
@@ -196,13 +198,15 @@ func MapNotHasValue[K comparable, V comparable](tb testing.TB, m map[K]V, value 
 
 // MapEqual asserts that two maps have the same keys and values using == comparison.
 // Reports the first differing key found.
-func MapEqual[K comparable, V comparable](tb testing.TB, expected, actual map[K]V) {
+func MapEqual[K comparable, V comparable](tb testing.TB, expected, actual map[K]V, opts ...AssertOption) {
 	tb.Helper()
 
 	if len(expected) != len(actual) {
 		tb.Errorf(
-			"testastic: assertion failed\n\n  MapEqual\n    expected: %s (len %d)\n    actual:   %s (len %d)",
-			red(formatMap(expected)), len(expected), green(formatMap(actual)), len(actual),
+			"testastic: assertion failed\n\n  MapEqual\n    expected: %s (len %d)\n    actual:   %s (len %d)%s",
+			red(formatMap(expected)), len(expected),
+			green(formatMap(actual)), len(actual),
+			formatFailureMessage(opts),
 		)
 
 		return
@@ -212,8 +216,8 @@ func MapEqual[K comparable, V comparable](tb testing.TB, expected, actual map[K]
 		av, ok := actual[k]
 		if !ok {
 			tb.Errorf(
-				"testastic: assertion failed\n\n  MapEqual\n    missing key: %s",
-				red(formatVal(k)),
+				"testastic: assertion failed\n\n  MapEqual\n    missing key: %s%s",
+				red(formatVal(k)), formatFailureMessage(opts),
 			)
 
 			return
@@ -221,8 +225,8 @@ func MapEqual[K comparable, V comparable](tb testing.TB, expected, actual map[K]
 
 		if ev != av {
 			tb.Errorf(
-				"testastic: assertion failed\n\n  MapEqual\n    diff at key %s: %s != %s",
-				formatVal(k), red(formatVal(ev)), green(formatVal(av)),
+				"testastic: assertion failed\n\n  MapEqual\n    diff at key %s: %s != %s%s",
+				formatVal(k), red(formatVal(ev)), green(formatVal(av)), formatFailureMessage(opts),
 			)
 
 			return

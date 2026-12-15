@@ -7,18 +7,25 @@ import (
 	"time"
 )
 
-// Default configuration values for Eventually.
-const defaultEventuallyInterval = 100 * time.Millisecond
-
-const (
-	eventuallyCheckPending uint32 = iota
-	eventuallyCheckRunning
-	eventuallyCheckCanceled
-)
+// EventuallyOption configures optional behavior for [Eventually],
+// [EventuallyTrue], [EventuallyFalse], [EventuallyEqual], [EventuallyNil],
+// [EventuallyNotNil], [EventuallyNoError], and [EventuallyError].
+// Use [WithInterval], [WithMessage], or [WithMessagef] to create options.
+type EventuallyOption interface {
+	applyEventually(cfg *eventuallyConfig)
+}
 
 type eventuallyConfig struct {
 	Interval time.Duration
 	Message  string
+}
+
+type intervalOption struct {
+	interval time.Duration
+}
+
+func (o intervalOption) applyEventually(cfg *eventuallyConfig) {
+	cfg.Interval = o.interval
 }
 
 type eventuallyCheckResult[T any] struct {
@@ -40,24 +47,19 @@ func (s *eventuallyCheckState) cancel() {
 	s.state.CompareAndSwap(eventuallyCheckPending, eventuallyCheckCanceled)
 }
 
-// EventuallyOption configures Eventually behavior using functional options
-// (see [WithInterval] and [WithMessage]).
-type EventuallyOption func(*eventuallyConfig)
+// Default configuration values for Eventually.
+const defaultEventuallyInterval = 100 * time.Millisecond
+
+const (
+	eventuallyCheckPending uint32 = iota
+	eventuallyCheckRunning
+	eventuallyCheckCanceled
+)
 
 // WithInterval sets the polling interval between condition checks.
 // Default is 100ms.
 func WithInterval(d time.Duration) EventuallyOption {
-	return func(c *eventuallyConfig) {
-		c.Interval = d
-	}
-}
-
-// WithMessage adds context to the timeout failure message, helping identify
-// which Eventually assertion failed when a test has multiple.
-func WithMessage(msg string) EventuallyOption {
-	return func(c *eventuallyConfig) {
-		c.Message = msg
-	}
+	return intervalOption{interval: d}
 }
 
 func newEventuallyConfig(opts ...EventuallyOption) *eventuallyConfig {
@@ -66,7 +68,9 @@ func newEventuallyConfig(opts ...EventuallyOption) *eventuallyConfig {
 	}
 
 	for _, opt := range opts {
-		opt(cfg)
+		if opt != nil {
+			opt.applyEventually(cfg)
+		}
 	}
 
 	if cfg.Interval <= 0 {
@@ -93,7 +97,7 @@ func eventuallyWithValue[T any](
 	tb.Helper()
 
 	if timeout <= 0 {
-		reportEventuallyInvalidTimeout(tb, name, timeout)
+		reportEventuallyInvalidTimeout(tb, name, timeout, cfg.Message)
 
 		return
 	}
@@ -246,13 +250,18 @@ func availableEventuallyResultMatches[T any](
 	}
 }
 
-func reportEventuallyInvalidTimeout(tb testing.TB, name string, timeout time.Duration) {
+func reportEventuallyInvalidTimeout(tb testing.TB, name string, timeout time.Duration, message string) {
 	tb.Helper()
 
+	if message != "" {
+		message = "\n    message:  " + message
+	}
+
 	tb.Errorf(
-		"testastic: assertion failed\n\n  %s\n    timeout must be greater than zero, got %v",
+		"testastic: assertion failed\n\n  %s\n    timeout must be greater than zero, got %v%s",
 		name,
 		timeout,
+		message,
 	)
 }
 

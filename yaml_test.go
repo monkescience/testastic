@@ -667,7 +667,7 @@ data:
 		actual := "name: wrong-name\nversion: \"1.0\"\n"
 
 		// when: asserting with a custom message
-		testastic.AssertYAML(mt, "testdata/yaml/mismatch_value.yaml", actual, testastic.Message("custom yaml message"))
+		testastic.AssertYAML(mt, "testdata/yaml/mismatch_value.yaml", actual, testastic.WithMessage("custom yaml message"))
 
 		// then: the failure includes the custom message
 		if !mt.failed {

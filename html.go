@@ -18,7 +18,7 @@ var errUnsupportedHTMLType = errors.New("unsupported type for HTML comparison")
 //	testastic.AssertHTML(t, "testdata/user.expected.html", resp.Body)
 //	testastic.AssertHTML(t, "testdata/user.expected.html", htmlBytes)
 //	testastic.AssertHTML(t, "testdata/user.expected.html", htmlString)
-func AssertHTML[T any](tb testing.TB, expectedFile string, actual T, opts ...Option) {
+func AssertHTML[T any](tb testing.TB, expectedFile string, actual T, opts ...DocumentOption) {
 	tb.Helper()
 
 	actualBytes, err := toHTMLBytes(actual)

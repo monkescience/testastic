@@ -345,7 +345,7 @@ func TestStructuredDiagnosticUnequalArrays(t *testing.T) {
 
 	formats := []struct {
 		name   string
-		assert func(testing.TB, string, string, ...testastic.Option)
+		assert func(testing.TB, string, string, ...testastic.DocumentOption)
 	}{
 		{name: "JSON", assert: testastic.AssertJSON[string]},
 		{name: "YAML", assert: testastic.AssertYAML[string]},
@@ -376,7 +376,7 @@ func TestStructuredDiagnosticUnequalArrays(t *testing.T) {
 					expectedFile := writeComparisonExpected(t, "expected", test.expected)
 					mt := &mockT{}
 
-					var opts []testastic.Option
+					var opts []testastic.DocumentOption
 					if test.unordered {
 						opts = append(opts, testastic.IgnoreArrayOrder())
 					}
@@ -403,7 +403,7 @@ func TestUnorderedObjectAssertions(t *testing.T) {
 
 	formats := []struct {
 		name   string
-		assert func(testing.TB, string, string, ...testastic.Option)
+		assert func(testing.TB, string, string, ...testastic.DocumentOption)
 	}{
 		{"JSON", testastic.AssertJSON[string]},
 		{"YAML", testastic.AssertYAML[string]},
@@ -436,7 +436,7 @@ func TestUnorderedObjectAssertions(t *testing.T) {
 					err := os.WriteFile(path, []byte(expected), 0o600)
 					testastic.NoError(t, err)
 
-					opts := []testastic.Option{testastic.IgnoreArrayOrder()}
+					opts := []testastic.DocumentOption{testastic.IgnoreArrayOrder()}
 					if scenario.ignored != "" {
 						opts = append(opts, testastic.IgnoreFields(scenario.ignored))
 					}
@@ -455,7 +455,7 @@ func TestUnorderedMixedObjectAssertions(t *testing.T) {
 
 	formats := []struct {
 		name   string
-		assert func(testing.TB, string, string, ...testastic.Option)
+		assert func(testing.TB, string, string, ...testastic.DocumentOption)
 	}{
 		{"JSON", testastic.AssertJSON[string]},
 		{"YAML", testastic.AssertYAML[string]},

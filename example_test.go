@@ -66,14 +66,14 @@ func ExampleAssertJSON_withOptions() {
 	//
 	//       // Add context to failure messages
 	//       testastic.AssertJSON(t, "testdata/user.expected.json", resp,
-	//           testastic.Message("user creation response"),
+	//           testastic.WithMessage("user creation response"),
 	//       )
 	//
 	//       // Combine multiple options
 	//       testastic.AssertJSON(t, "testdata/complex.expected.json", resp,
 	//           testastic.IgnoreArrayOrder(),
 	//           testastic.IgnoreFields("timestamp"),
-	//           testastic.Message("complex response validation"),
+	//           testastic.WithMessagef("complex response for user %d", userID),
 	//       )
 	//   }
 	//

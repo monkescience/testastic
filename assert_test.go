@@ -1432,3 +1432,161 @@ func TestSliceContains_FailureShowsModerateSliceInFull(t *testing.T) {
 		t.Errorf("expected failure message to show all elements, got: %s", mt.message)
 	}
 }
+
+func TestGeneralAssertionMessages(t *testing.T) {
+	t.Parallel()
+
+	t.Run("WithMessage preserves literal percent signs", func(t *testing.T) {
+		t.Parallel()
+
+		// given: unequal values and a plain message containing a percent sign
+		mt := &mockT{}
+
+		// when: asserting equality with WithMessage
+		testastic.Equal(mt, 1, 2, testastic.WithMessage("progress 100% done"))
+
+		// then: the message is rendered verbatim without printf errors
+		if !strings.Contains(mt.message, "\n    message:  progress 100% done") {
+			t.Errorf("expected verbatim message, got:\n%s", mt.message)
+		}
+	})
+
+	t.Run("WithMessagef formats string and arguments", func(t *testing.T) {
+		t.Parallel()
+
+		// given: unequal strings and a formatted message with arguments
+		mt := &mockT{}
+
+		// when: asserting equality with WithMessagef
+		testastic.Equal(mt, "Alice", "Bob", testastic.WithMessagef("user %d name", 42))
+
+		// then: the formatted message appears in failure output
+		if !strings.Contains(mt.message, "\n    message:  user 42 name") {
+			t.Errorf("expected formatted message, got:\n%s", mt.message)
+		}
+	})
+
+	t.Run("empty message omits message line", func(t *testing.T) {
+		t.Parallel()
+
+		// given: unequal values and empty WithMessage / WithMessagef options
+		mtPlain := &mockT{}
+		mtFormatted := &mockT{}
+
+		// when: asserting equality with empty messages
+		testastic.Equal(mtPlain, 1, 2, testastic.WithMessage(""))
+		testastic.Equal(mtFormatted, 1, 2, testastic.WithMessagef("%s", ""))
+
+		// then: no message line is included
+		if strings.Contains(mtPlain.message, "message:") {
+			t.Errorf("expected empty WithMessage to be omitted, got:\n%s", mtPlain.message)
+		}
+
+		if strings.Contains(mtFormatted.message, "message:") {
+			t.Errorf("expected empty WithMessagef to be omitted, got:\n%s", mtFormatted.message)
+		}
+	})
+
+	t.Run("nil AssertOption is ignored", func(t *testing.T) {
+		t.Parallel()
+
+		// given: unequal values and a nil option alongside a valid option
+		mtNilOnly := &mockT{}
+		mtWithMsg := &mockT{}
+
+		// when: asserting equality with nil AssertOption values
+		testastic.Equal(mtNilOnly, 1, 2, nil)
+		testastic.Equal(mtWithMsg, 1, 2, nil, testastic.WithMessage("kept"), nil)
+
+		// then: nil options do not panic and non-nil options still apply
+		if strings.Contains(mtNilOnly.message, "message:") {
+			t.Errorf("expected nil option to omit message line, got:\n%s", mtNilOnly.message)
+		}
+
+		if !strings.Contains(mtWithMsg.message, "\n    message:  kept") {
+			t.Errorf("expected non-nil message to apply, got:\n%s", mtWithMsg.message)
+		}
+	})
+
+	t.Run("repeated messages use last-wins semantics", func(t *testing.T) {
+		t.Parallel()
+
+		// given: unequal values with multiple message options
+		mt := &mockT{}
+
+		// when: passing WithMessage followed by WithMessagef
+		testastic.Equal(mt, 1, 2,
+			testastic.WithMessage("first"),
+			testastic.WithMessagef("second %d", 2),
+		)
+
+		// then: the last message wins
+		if !strings.Contains(mt.message, "\n    message:  second 2") {
+			t.Errorf("expected last message to win, got:\n%s", mt.message)
+		}
+
+		if strings.Contains(mt.message, "first") {
+			t.Errorf("expected earlier message to be overwritten, got:\n%s", mt.message)
+		}
+	})
+
+	t.Run("message appears on NaN and type error failures", func(t *testing.T) {
+		t.Parallel()
+
+		// given: invalid inputs for ordered, string, regex, and length assertions
+		mtNaN := &mockT{}
+		mtType := &mockT{}
+		mtRegex := &mockT{}
+		mtLen := &mockT{}
+
+		// when: running each assertion with a custom message
+		testastic.Greater(mtNaN, math.NaN(), 1.0, testastic.WithMessage("nan check"))
+		testastic.Contains(mtType, 123, "x", testastic.WithMessage("string type check"))
+		testastic.Matches(mtRegex, "abc", "[invalid", testastic.WithMessage("regex check"))
+		testastic.Len(mtLen, 123, 1, testastic.WithMessage("len type check"))
+
+		// then: each failure output includes its custom message
+		if !strings.Contains(mtNaN.message, "\n    message:  nan check") {
+			t.Errorf("expected message on NaN failure, got:\n%s", mtNaN.message)
+		}
+
+		if !strings.Contains(mtType.message, "\n    message:  string type check") {
+			t.Errorf("expected message on string type error, got:\n%s", mtType.message)
+		}
+
+		if !strings.Contains(mtRegex.message, "\n    message:  regex check") {
+			t.Errorf("expected message on invalid regex, got:\n%s", mtRegex.message)
+		}
+
+		if !strings.Contains(mtLen.message, "\n    message:  len type check") {
+			t.Errorf("expected message on Len type error, got:\n%s", mtLen.message)
+		}
+	})
+
+	t.Run("message appears on slice and map length and key mismatches", func(t *testing.T) {
+		t.Parallel()
+
+		// given: mismatched slices and maps
+		mtSliceLen := &mockT{}
+		mtMapLen := &mockT{}
+		mtMapMissing := &mockT{}
+
+		// when: running collection equality assertions with custom messages
+		testastic.SliceEqual(mtSliceLen, []int{1}, []int{1, 2}, testastic.WithMessage("slice len"))
+		testastic.MapEqual(mtMapLen, map[string]int{"a": 1}, map[string]int{"a": 1, "b": 2}, testastic.WithMessage("map len"))
+		testastic.MapEqual(mtMapMissing, map[string]int{"a": 1}, map[string]int{"b": 1}, testastic.WithMessage("map missing"))
+
+		// then: each failure output includes its custom message
+		if !strings.Contains(mtSliceLen.message, "\n    message:  slice len") {
+			t.Errorf("expected message on SliceEqual len mismatch, got:\n%s", mtSliceLen.message)
+		}
+
+		if !strings.Contains(mtMapLen.message, "\n    message:  map len") {
+			t.Errorf("expected message on MapEqual len mismatch, got:\n%s", mtMapLen.message)
+		}
+
+		if !strings.Contains(mtMapMissing.message, "\n    message:  map missing") {
+			t.Errorf("expected message on MapEqual missing key, got:\n%s", mtMapMissing.message)
+		}
+	})
+}
