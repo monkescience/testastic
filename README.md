@@ -138,10 +138,10 @@ AssertHTML(t, expected, actual, IgnoreAttributeAt("html > body > div@id"))
 When responses change, update expected files automatically:
 
 ```bash
-go test -update
-# or
 TESTASTIC_UPDATE=true go test
 ```
+
+`go test -update` is also honored if your test package registers the flag (`var _ = flag.Bool("update", false, "update golden files")`).
 
 Testastic also follows standard terminal environment conventions when rendering
 diffs. `NO_COLOR` disables ANSI colors, `FORCE_COLOR` enables them, `CI`

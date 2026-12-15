@@ -78,7 +78,7 @@ func ExampleAssertJSON_withOptions() {
 	//
 	// Update expected files when API changes:
 	//
-	//   go test -update
+	//   TESTASTIC_UPDATE=true go test
 	//   # or use the Update option programmatically:
 	//   testastic.AssertJSON(t, expected, actual, testastic.Update())
 	fmt.Println("See godoc for usage examples")

@@ -89,7 +89,7 @@ func handleMissingExpectedFile(
 		return true
 	}
 
-	tb.Fatalf("testastic: expected file does not exist: %s (run with -update to create)", path)
+	tb.Fatalf("testastic: expected file does not exist: %s (run with TESTASTIC_UPDATE=true to create)", path)
 
 	return true
 }
