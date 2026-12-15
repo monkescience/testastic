@@ -505,3 +505,200 @@ func TestAssertFile_ToleratesSingleTrailingNewline(t *testing.T) {
 		t.Errorf("expected a single trailing newline to be tolerated, got: %s", mt.message)
 	}
 }
+
+func TestAssertFile_UpdatePreservesMatchers(t *testing.T) {
+	t.Parallel()
+
+	t.Run("preserves matching inline matchers when other lines change", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an expected file with inline matchers and actual output where another line changed
+		expectedFile := writeFileExpected(t,
+			"id: {{anyUUID}}\norder: {{regex `ORD-[0-9]{4}`}}\nstatus: pending\n",
+		)
+		actual := "id: 550e8400-e29b-41d4-a716-446655440000\norder: ORD-1234\nstatus: active\n"
+		mt := &mockT{}
+
+		// when: updating the expected file
+		testastic.AssertFile(mt, expectedFile, actual, testastic.Update())
+
+		// then: matching inline matchers are preserved and accept new dynamic values
+		testastic.RequireFalse(t, mt.failed, testastic.WithMessagef("update should succeed: %s", mt.message))
+
+		content, err := os.ReadFile(expectedFile)
+		testastic.RequireNoError(t, err)
+
+		want := "id: {{anyUUID}}\norder: {{regex `ORD-[0-9]{4}`}}\nstatus: active\n"
+		testastic.Equal(t, want, string(content))
+
+		verify := &mockT{}
+		testastic.AssertFile(verify, expectedFile,
+			"id: 123e4567-e89b-12d3-a456-426614174000\norder: ORD-9999\nstatus: active\n",
+		)
+		testastic.False(t, verify.failed,
+			testastic.WithMessagef("updated file should match new dynamic values: %s", verify.message),
+		)
+	})
+
+	t.Run("preserves matcher lines shifted by inserted lines", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an expected file with a matcher line and actual output with an inserted header
+		expectedFile := writeFileExpected(t,
+			"id: {{anyUUID}}\nstatus: ready\n",
+		)
+		actual := "header: v2\nid: 550e8400-e29b-41d4-a716-446655440000\nstatus: ready\n"
+		mt := &mockT{}
+
+		// when: updating the expected file
+		testastic.AssertFile(mt, expectedFile, actual, testastic.Update())
+
+		// then: the shifted matcher line is preserved at its new position
+		testastic.RequireFalse(t, mt.failed, testastic.WithMessagef("update should succeed: %s", mt.message))
+
+		content, err := os.ReadFile(expectedFile)
+		testastic.RequireNoError(t, err)
+
+		want := "header: v2\nid: {{anyUUID}}\nstatus: ready\n"
+		testastic.Equal(t, want, string(content))
+	})
+
+	t.Run("replaces stale matcher that no longer matches actual", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an expected file with a matcher that no longer accepts the actual output
+		expectedFile := writeFileExpected(t, "count: {{anyInt}}\nstatus: ok\n")
+		actual := "count: none\nstatus: ok\n"
+		mt := &mockT{}
+
+		// when: updating the expected file
+		testastic.AssertFile(mt, expectedFile, actual, testastic.Update())
+
+		// then: the stale matcher is replaced so the updated file passes immediately
+		testastic.RequireFalse(t, mt.failed, testastic.WithMessagef("update should succeed: %s", mt.message))
+
+		content, err := os.ReadFile(expectedFile)
+		testastic.RequireNoError(t, err)
+		testastic.Equal(t, actual, string(content))
+
+		verify := &mockT{}
+		testastic.AssertFile(verify, expectedFile, actual)
+		testastic.False(t, verify.failed,
+			testastic.WithMessagef("updated file should pass immediately: %s", verify.message),
+		)
+	})
+
+	t.Run("does not overwrite earlier literal lines when a later matcher changes or disappears", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected files with a literal line followed by a matcher that matches the literal
+		cases := []struct {
+			name     string
+			expected string
+			actual   string
+		}{
+			{
+				name:     "changed matcher line",
+				expected: "name: alice\nname: {{anyString}}\n",
+				actual:   "name: alice\nrole: admin\n",
+			},
+			{
+				name:     "deleted matcher line",
+				expected: "status: ok\n{{anyString}}\n",
+				actual:   "status: ok\n",
+			},
+			{
+				name:     "shifted literal line with deleted trailing matcher",
+				expected: "status: ok\n{{anyString}}\n",
+				actual:   "header: v2\nstatus: ok\n",
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				// given: an expected file and actual output where the matcher no longer applies
+				expectedFile := writeFileExpected(t, tc.expected)
+				mt := &mockT{}
+
+				// when: updating the expected file
+				testastic.AssertFile(mt, expectedFile, tc.actual, testastic.Update())
+
+				// then: the unchanged literal line remains literal rather than adopting the matcher
+				testastic.RequireFalse(t, mt.failed, testastic.WithMessagef("update should succeed: %s", mt.message))
+
+				content, err := os.ReadFile(expectedFile)
+				testastic.RequireNoError(t, err)
+				testastic.Equal(t, tc.actual, string(content))
+			})
+		}
+	})
+
+	t.Run("preserves shifted matchers and prefix matchers before duplicate blocks", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected files whose matchers shift or share literal delimiters with appended content
+		cases := []struct {
+			name     string
+			expected string
+			actual   string
+			want     string
+		}{
+			{
+				name:     "shifted specific and broad matchers",
+				expected: "start\nid: {{anyUUID}}\n{{anyString}}\nend\n",
+				actual:   "header: v2\nstart\nid: 550e8400-e29b-41d4-a716-446655440000\ndynamic note\nend\n",
+				want:     "header: v2\nstart\nid: {{anyUUID}}\n{{anyString}}\nend\n",
+			},
+			{
+				name:     "appended block with duplicate literal delimiters",
+				expected: "{\n  \"id\": \"{{anyUUID}}\"\n}\n",
+				actual:   "{\n  \"id\": \"550e8400-e29b-41d4-a716-446655440000\"\n}\n{\n  \"status\": \"ok\"\n}\n",
+				want:     "{\n  \"id\": \"{{anyUUID}}\"\n}\n{\n  \"status\": \"ok\"\n}\n",
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				// given: an expected file and updated actual output
+				expectedFile := writeFileExpected(t, tc.expected)
+				mt := &mockT{}
+
+				// when: updating the expected file
+				testastic.AssertFile(mt, expectedFile, tc.actual, testastic.Update())
+
+				// then: all original matchers are preserved at their aligned positions
+				testastic.RequireFalse(t, mt.failed, testastic.WithMessagef("update should succeed: %s", mt.message))
+
+				content, err := os.ReadFile(expectedFile)
+				testastic.RequireNoError(t, err)
+				testastic.Equal(t, tc.want, string(content))
+			})
+		}
+	})
+
+	t.Run("preserves in-place matchers on large files exceeding the LCS matrix bound", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a large expected file exceeding maxDiffMatrixLines with an in-place matcher and changed tail
+		const bodyLines = 4100
+
+		middle := strings.Repeat("same\n", bodyLines)
+		expectedFile := writeFileExpected(t, "id: {{anyUUID}}\n"+middle+"status: old\n")
+		actual := "id: 550e8400-e29b-41d4-a716-446655440000\n" + middle + "status: new\n"
+		mt := &mockT{}
+
+		// when: updating the large expected file
+		testastic.AssertFile(mt, expectedFile, actual, testastic.Update())
+
+		// then: the linear fallback preserves the in-place matcher and updates the changed tail
+		testastic.RequireFalse(t, mt.failed, testastic.WithMessagef("update should succeed: %s", mt.message))
+
+		content, err := os.ReadFile(expectedFile)
+		testastic.RequireNoError(t, err)
+		testastic.Equal(t, "id: {{anyUUID}}\n"+middle+"status: new\n", string(content))
+	})
+}

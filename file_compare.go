@@ -105,89 +105,101 @@ func compareFileLinesWithMatchers(expected, actual []string) ([]difference, erro
 type fileComparison struct {
 	differences     []difference
 	displayExpected []string
+	parsedLines     []*lineMatcher
+	matchedLines    []bool
 }
 
-func compareFileLinesWithMatcherReport(expected, actual []string) (fileComparison, error) {
+func parseFileLines(expected []string) ([]*lineMatcher, error) {
 	parsedLines := make([]*lineMatcher, len(expected))
 
 	for i, line := range expected {
 		parsed, err := parseLine(line)
 		if err != nil {
-			return fileComparison{}, fmt.Errorf("%s: %w", lineNumberPath(i+1), err)
+			return nil, fmt.Errorf("%s: %w", lineNumberPath(i+1), err)
 		}
 
 		parsedLines[i] = parsed
 	}
 
+	return parsedLines, nil
+}
+
+func compareFileLinesWithMatcherReport(expected, actual []string) (fileComparison, error) {
+	parsedLines, err := parseFileLines(expected)
+	if err != nil {
+		return fileComparison{}, err
+	}
+
 	var diffs []difference
 
 	displayExpected := make([]string, len(expected))
-
+	matchedLines := make([]bool, len(expected))
 	copy(displayExpected, expected)
 
-	maxLines := max(len(expected), len(actual))
-
-	for i := range maxLines {
-		switch {
-		case i >= len(parsedLines):
-			diffs = append(diffs, difference{
-				Path:     lineNumberPath(i + 1),
-				Expected: nil,
-				Actual:   actual[i],
-				Type:     diffAdded,
-			})
-		case i >= len(actual):
-			diffs = append(diffs, difference{
-				Path:     lineNumberPath(i + 1),
-				Expected: parsedLines[i].original,
-				Actual:   nil,
-				Type:     diffRemoved,
-			})
-		default:
-			line := parsedLines[i]
-			if line.pattern == nil {
-				diffs = appendLineDiff(diffs, line, actual[i], i+1)
-
-				continue
-			}
-
-			verdict := line.embedded.match(actual[i])
-			displayExpected[i] = line.embedded.display(actual[i], verdict)
-
-			if !verdict.matched {
-				diffs = append(diffs, difference{
-					Path:     lineNumberPath(i + 1),
-					Expected: line.original,
-					Actual:   actual[i],
-					Type:     diffMatcherFailed,
-				})
-			}
-		}
+	for i := range max(len(expected), len(actual)) {
+		diffs = compareFileLineAt(diffs, parsedLines, actual, displayExpected, matchedLines, i)
 	}
 
-	return fileComparison{differences: diffs, displayExpected: displayExpected}, nil
+	return fileComparison{
+		differences:     diffs,
+		displayExpected: displayExpected,
+		parsedLines:     parsedLines,
+		matchedLines:    matchedLines,
+	}, nil
 }
 
-func appendLineDiff(diffs []difference, expLine *lineMatcher, actLine string, lineNum int) []difference {
-	if expLine.pattern == nil {
-		if expLine.original != actLine {
-			diffs = append(diffs, difference{
-				Path:     lineNumberPath(lineNum),
-				Expected: expLine.original,
-				Actual:   actLine,
-				Type:     diffChanged,
+func compareFileLineAt(
+	diffs []difference,
+	parsedLines []*lineMatcher,
+	actual, displayExpected []string,
+	matchedLines []bool,
+	index int,
+) []difference {
+	switch {
+	case index >= len(parsedLines):
+		return append(diffs, difference{
+			Path:     lineNumberPath(index + 1),
+			Expected: nil,
+			Actual:   actual[index],
+			Type:     diffAdded,
+		})
+	case index >= len(actual):
+		return append(diffs, difference{
+			Path:     lineNumberPath(index + 1),
+			Expected: parsedLines[index].original,
+			Actual:   nil,
+			Type:     diffRemoved,
+		})
+	default:
+		line := parsedLines[index]
+		if line.pattern == nil {
+			return appendLineDiff(diffs, line, actual[index], index+1)
+		}
+
+		verdict := line.embedded.match(actual[index])
+		matchedLines[index] = verdict.matched
+		displayExpected[index] = line.embedded.display(actual[index], verdict)
+
+		if !verdict.matched {
+			return append(diffs, difference{
+				Path:     lineNumberPath(index + 1),
+				Expected: line.original,
+				Actual:   actual[index],
+				Type:     diffMatcherFailed,
 			})
 		}
 
 		return diffs
 	}
+}
 
-	if !lineMatches(expLine, actLine) {
+func appendLineDiff(diffs []difference, expLine *lineMatcher, actLine string, lineNum int) []difference {
+	if expLine.original != actLine {
 		diffs = append(diffs, difference{
 			Path:     lineNumberPath(lineNum),
 			Expected: expLine.original,
 			Actual:   actLine,
-			Type:     diffMatcherFailed,
+			Type:     diffChanged,
 		})
 	}
 
