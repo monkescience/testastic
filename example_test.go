@@ -55,8 +55,7 @@ func ExampleAssertJSON_withOptions() {
 	//
 	//       // Ignore order only at specific paths
 	//       testastic.AssertJSON(t, "testdata/response.expected.json", resp,
-	//           testastic.IgnoreArrayOrderAt("$.data.items"),
-	//           testastic.IgnoreArrayOrderAt("$.data.tags"),
+	//           testastic.IgnoreArrayOrderAt("$.data.items", "$.data.tags"),
 	//       )
 	//
 	//       // Exclude volatile fields from comparison
@@ -125,7 +124,8 @@ func ExampleAssertHTML() {
 }
 
 func ExampleAssertFile() {
-	// In a test function, compare text from a string, byte slice, or reader:
+	// In a test function, compare text from a string, byte slice, reader, or
+	// fmt.Stringer:
 	//
 	//   func TestReport(t *testing.T) {
 	//       actual := "order: ORD-123456\nstatus: ready\n"

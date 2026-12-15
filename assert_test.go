@@ -3,6 +3,7 @@ package testastic_test
 import (
 	"errors"
 	"math"
+	"net"
 	"strconv"
 	"strings"
 	"testing"
@@ -729,62 +730,6 @@ func TestMatches(t *testing.T) {
 	})
 }
 
-func TestStringEmpty(t *testing.T) {
-	t.Parallel()
-
-	t.Run("pass", func(t *testing.T) {
-		t.Parallel()
-
-		// given: an empty string
-		// when: asserting string empty
-		// then: the test passes
-		testastic.StringEmpty(t, "")
-	})
-
-	t.Run("fail", func(t *testing.T) {
-		t.Parallel()
-
-		// given: a non-empty string
-		mt := &mockT{}
-
-		// when: asserting string empty
-		testastic.StringEmpty(mt, "not empty")
-
-		// then: the test fails
-		if !mt.failed {
-			t.Error("expected StringEmpty to fail")
-		}
-	})
-}
-
-func TestStringNotEmpty(t *testing.T) {
-	t.Parallel()
-
-	t.Run("pass", func(t *testing.T) {
-		t.Parallel()
-
-		// given: a non-empty string
-		// when: asserting string not empty
-		// then: the test passes
-		testastic.StringNotEmpty(t, "not empty")
-	})
-
-	t.Run("fail", func(t *testing.T) {
-		t.Parallel()
-
-		// given: an empty string
-		mt := &mockT{}
-
-		// when: asserting string not empty
-		testastic.StringNotEmpty(mt, "")
-
-		// then: the test fails
-		if !mt.failed {
-			t.Error("expected StringNotEmpty to fail")
-		}
-	})
-}
-
 func TestLen(t *testing.T) {
 	t.Parallel()
 
@@ -1374,6 +1319,18 @@ func TestContains_TypedNilStringerDoesNotPanic(t *testing.T) {
 	if !mt.failed {
 		t.Error("expected Contains on a typed-nil Stringer to report a failure")
 	}
+}
+
+func TestContains_NilSliceStringerSucceeds(t *testing.T) {
+	t.Parallel()
+
+	// given: a zero-value slice type implementing fmt.Stringer
+	var mac net.HardwareAddr
+
+	// when: asserting Contains and NotContains on it
+	// then: it is accepted as a valid Stringer without failing as an unsupported type
+	testastic.Contains(t, mac, "")
+	testastic.NotContains(t, mac, ":")
 }
 
 func TestMisuseErrorsAreFatal(t *testing.T) {

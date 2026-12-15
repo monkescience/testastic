@@ -11,14 +11,14 @@ import (
 var errUnsupportedHTMLType = errors.New("unsupported type for HTML comparison")
 
 // AssertHTML compares actual HTML against an expected HTML file.
-// T can be: []byte, string, io.Reader, or any type implementing fmt.Stringer.
+// The actual value can be []byte, string, io.Reader, or any type implementing fmt.Stringer.
 //
 // Example:
 //
 //	testastic.AssertHTML(t, "testdata/user.expected.html", resp.Body)
 //	testastic.AssertHTML(t, "testdata/user.expected.html", htmlBytes)
 //	testastic.AssertHTML(t, "testdata/user.expected.html", htmlString)
-func AssertHTML[T any](tb testing.TB, expectedFile string, actual T, opts ...DocumentOption) {
+func AssertHTML(tb testing.TB, expectedFile string, actual any, opts ...DocumentOption) {
 	tb.Helper()
 
 	actualBytes, err := toHTMLBytes(actual)
@@ -92,13 +92,9 @@ func handleHTMLDiffs(
 	return false
 }
 
-func toHTMLBytes[T any](v T) ([]byte, error) {
-	if data, handled, err := bytesFromCommonInput(v); handled {
+func toHTMLBytes(v any) ([]byte, error) {
+	if data, handled, err := bytesFromTextInput(v); handled {
 		return data, err
-	}
-
-	if stringer, ok := any(v).(fmt.Stringer); ok {
-		return []byte(stringer.String()), nil
 	}
 
 	return nil, fmt.Errorf("unsupported HTML value of type %T: %w", v, errUnsupportedHTMLType)

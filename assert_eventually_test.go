@@ -222,26 +222,6 @@ func TestEventually(t *testing.T) {
 	})
 }
 
-func TestEventuallyTrue(t *testing.T) {
-	t.Parallel()
-
-	t.Run("pass", func(t *testing.T) {
-		t.Parallel()
-
-		// given: a condition that becomes true
-		var ready atomic.Bool
-
-		go func() {
-			time.Sleep(50 * time.Millisecond)
-			ready.Store(true)
-		}()
-
-		// when: calling EventuallyTrue
-		// then: it succeeds when the condition becomes true
-		testastic.EventuallyTrue(t, ready.Load, 1*time.Second, testastic.WithInterval(10*time.Millisecond))
-	})
-}
-
 func TestEventuallyFalse(t *testing.T) {
 	t.Parallel()
 

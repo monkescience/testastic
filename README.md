@@ -56,8 +56,7 @@ testastic.AssertFile(t, "testdata/output.expected.txt", actualString)
 Input types by assertion:
 
 - `AssertJSON` and `AssertYAML` accept `string`, `[]byte`, `io.Reader`, or any struct (auto-marshaled).
-- `AssertHTML` accepts `string`, `[]byte`, `io.Reader`, or `fmt.Stringer`.
-- `AssertFile` accepts `string`, `[]byte`, or `io.Reader`.
+- `AssertHTML` and `AssertFile` accept `string`, `[]byte`, `io.Reader`, or `fmt.Stringer`.
 
 ## Matchers
 
@@ -112,7 +111,7 @@ AssertJSON(t, expected, actual, IgnoreFields("$.user.id"))
 
 // Ignore array order globally or at specific paths
 AssertJSON(t, expected, actual, IgnoreArrayOrder())
-AssertJSON(t, expected, actual, IgnoreArrayOrderAt("$.items"))
+AssertJSON(t, expected, actual, IgnoreArrayOrderAt("$.items", "$.tags"))
 
 // Add context to failure messages
 AssertJSON(t, expected, actual, WithMessage("user creation response"))
@@ -212,8 +211,6 @@ testastic.NotHasPrefix(t, s, prefix)
 testastic.HasSuffix(t, s, suffix)
 testastic.NotHasSuffix(t, s, suffix)
 testastic.Matches(t, s, `^\d+$`)
-testastic.StringEmpty(t, s)
-testastic.StringNotEmpty(t, s)
 ```
 
 `Contains`, `NotContains`, `HasPrefix`, `NotHasPrefix`, `HasSuffix`, `NotHasSuffix`, and `Matches` accept `string`, `[]byte`, or `fmt.Stringer` inputs.
@@ -257,7 +254,6 @@ testastic.EventuallyNoError(t, func() error {
 
 ```go
 testastic.Eventually(t, conditionFn, timeout)
-testastic.EventuallyTrue(t, conditionFn, timeout)
 testastic.EventuallyFalse(t, conditionFn, timeout)
 testastic.EventuallyEqual(t, expected, getValueFn, timeout)
 testastic.EventuallyNil(t, getValueFn, timeout)

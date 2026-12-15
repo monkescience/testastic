@@ -150,18 +150,18 @@ func IgnoreArrayOrder() DocumentOption {
 	})
 }
 
-// IgnoreArrayOrderAt makes array comparison order-insensitive at the specified path.
-// Unlike [IgnoreArrayOrder], this only affects arrays at the given path.
+// IgnoreArrayOrderAt makes array comparison order-insensitive at the specified paths.
+// Unlike [IgnoreArrayOrder], this only affects arrays at the given paths.
 //
 // Path format uses JSONPath-like syntax:
 //
-//	IgnoreArrayOrderAt("$.items")           // root-level items array
-//	IgnoreArrayOrderAt("$.users[0].roles")  // nested array
+//	IgnoreArrayOrderAt("$.items")                      // root-level items array
+//	IgnoreArrayOrderAt("$.items", "$.users[0].roles")  // multiple paths
 //
-// The option also applies to nested arrays within the specified path.
-func IgnoreArrayOrderAt(path string) DocumentOption {
+// The option also applies to nested arrays within each specified path.
+func IgnoreArrayOrderAt(paths ...string) DocumentOption {
 	return documentOptionFunc(func(c *config) {
-		c.IgnoreArrayOrderPaths = append(c.IgnoreArrayOrderPaths, path)
+		c.IgnoreArrayOrderPaths = append(c.IgnoreArrayOrderPaths, paths...)
 		c.applied = append(c.applied, optionMeta{
 			name:        "IgnoreArrayOrderAt",
 			supportedBy: []assertType{assertJSON, assertYAML},
@@ -218,10 +218,10 @@ func IgnoreChildOrder() DocumentOption {
 	})
 }
 
-// IgnoreChildOrderAt makes child element comparison order-insensitive at the specified HTML path.
-func IgnoreChildOrderAt(path string) DocumentOption {
+// IgnoreChildOrderAt makes child element comparison order-insensitive at the specified HTML paths.
+func IgnoreChildOrderAt(paths ...string) DocumentOption {
 	return documentOptionFunc(func(c *config) {
-		c.IgnoreArrayOrderPaths = append(c.IgnoreArrayOrderPaths, path)
+		c.IgnoreArrayOrderPaths = append(c.IgnoreArrayOrderPaths, paths...)
 		c.applied = append(c.applied, optionMeta{
 			name:        "IgnoreChildOrderAt",
 			supportedBy: []assertType{assertHTML},
@@ -252,11 +252,11 @@ func IgnoreAttributes(attrs ...string) DocumentOption {
 	})
 }
 
-// IgnoreAttributeAt excludes a specific attribute at a given HTML path.
-// Format: "path@attribute", e.g., "html > body > div@class".
-func IgnoreAttributeAt(pathAttr string) DocumentOption {
+// IgnoreAttributeAt excludes specific attributes at given HTML paths.
+// Each entry uses "path@attribute" format, e.g., "html > body > div@class".
+func IgnoreAttributeAt(pathAttrs ...string) DocumentOption {
 	return documentOptionFunc(func(c *config) {
-		c.IgnoredAttributePaths = append(c.IgnoredAttributePaths, pathAttr)
+		c.IgnoredAttributePaths = append(c.IgnoredAttributePaths, pathAttrs...)
 		c.applied = append(c.applied, optionMeta{
 			name:        "IgnoreAttributeAt",
 			supportedBy: []assertType{assertHTML},

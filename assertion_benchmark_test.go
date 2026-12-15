@@ -16,12 +16,12 @@ func BenchmarkFileAssertions(b *testing.B) {
 		prefix string
 		item   string
 		suffix string
-		assert func(testing.TB, string, []byte, ...testastic.DocumentOption)
+		assert func(testing.TB, string, any, ...testastic.DocumentOption)
 	}{
-		{"JSON", "[", `{"name":"value","active":true},`, "]", testastic.AssertJSON[[]byte]},
-		{"YAML", "", "- name: value\n  active: true\n", "", testastic.AssertYAML[[]byte]},
-		{"HTML", "<ul>", "<li>value</li>", "</ul>", testastic.AssertHTML[[]byte]},
-		{"Text", "", "name=value active=true\n", "", testastic.AssertFile[[]byte]},
+		{"JSON", "[", `{"name":"value","active":true},`, "]", testastic.AssertJSON},
+		{"YAML", "", "- name: value\n  active: true\n", "", testastic.AssertYAML},
+		{"HTML", "<ul>", "<li>value</li>", "</ul>", testastic.AssertHTML},
+		{"Text", "", "name=value active=true\n", "", testastic.AssertFile},
 	}
 
 	for _, format := range formats {

@@ -2,6 +2,7 @@ package testastic
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -9,15 +10,20 @@ import (
 	"testing"
 )
 
+var (
+	errNilReader   = errors.New("nil io.Reader")
+	errNilStringer = errors.New("nil fmt.Stringer")
+)
+
 // AssertJSON compares actual JSON against an expected JSON file.
-// T can be: []byte, string, io.Reader, or any struct (auto-marshaled).
+// The actual value can be []byte, string, io.Reader, or any struct (auto-marshaled).
 //
 // Example:
 //
 //	testastic.AssertJSON(t, "testdata/user.expected.json", resp.Body)
 //	testastic.AssertJSON(t, "testdata/user.expected.json", myUser)
 //	testastic.AssertJSON(t, "testdata/user.expected.json", jsonBytes)
-func AssertJSON[T any](tb testing.TB, expectedFile string, actual T, opts ...DocumentOption) {
+func AssertJSON(tb testing.TB, expectedFile string, actual any, opts ...DocumentOption) {
 	tb.Helper()
 
 	actualBytes, err := toBytes(actual)
@@ -127,8 +133,8 @@ func formatAssertionMessage(assertType, file, customMsg string) string {
 
 // bytesFromCommonInput handles common input types ([]byte, string, io.Reader).
 // Returns (bytes, handled, error). If handled is false, caller should handle the type.
-func bytesFromCommonInput[T any](v T) ([]byte, bool, error) {
-	switch val := any(v).(type) {
+func bytesFromCommonInput(v any) ([]byte, bool, error) {
+	switch val := v.(type) {
 	case []byte:
 		return val, true, nil
 
@@ -136,6 +142,10 @@ func bytesFromCommonInput[T any](v T) ([]byte, bool, error) {
 		return []byte(val), true, nil
 
 	case io.Reader:
+		if isNilReceiver(val) {
+			return nil, true, fmt.Errorf("cannot read %T: %w", v, errNilReader)
+		}
+
 		data, err := io.ReadAll(val)
 		if err != nil {
 			return nil, true, fmt.Errorf("failed to read from io.Reader: %w", err)
@@ -148,8 +158,25 @@ func bytesFromCommonInput[T any](v T) ([]byte, bool, error) {
 	}
 }
 
+// bytesFromTextInput handles text input types ([]byte, string, io.Reader, fmt.Stringer).
+func bytesFromTextInput(v any) ([]byte, bool, error) {
+	if data, handled, err := bytesFromCommonInput(v); handled {
+		return data, true, err
+	}
+
+	if stringer, ok := v.(fmt.Stringer); ok {
+		if isNilReceiver(stringer) {
+			return nil, true, fmt.Errorf("cannot stringify %T: %w", v, errNilStringer)
+		}
+
+		return []byte(stringer.String()), true, nil
+	}
+
+	return nil, false, nil
+}
+
 // toBytes converts various input types to []byte of JSON.
-func toBytes[T any](v T) ([]byte, error) {
+func toBytes(v any) ([]byte, error) {
 	if data, handled, err := bytesFromCommonInput(v); handled {
 		return data, err
 	}

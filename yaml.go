@@ -10,7 +10,7 @@ import (
 )
 
 // AssertYAML compares actual YAML against an expected YAML file.
-// T can be: []byte, string, io.Reader, or any struct (auto-marshaled).
+// The actual value can be []byte, string, io.Reader, or any struct (auto-marshaled).
 // YAML streams are compared document by document, including empty documents.
 // Document order is significant. Option paths are resolved from each document root.
 //
@@ -19,7 +19,7 @@ import (
 //	testastic.AssertYAML(t, "testdata/config.expected.yaml", configBytes)
 //	testastic.AssertYAML(t, "testdata/config.expected.yaml", myConfig)
 //	testastic.AssertYAML(t, "testdata/config.expected.yaml", resp.Body)
-func AssertYAML[T any](tb testing.TB, expectedFile string, actual T, opts ...DocumentOption) {
+func AssertYAML(tb testing.TB, expectedFile string, actual any, opts ...DocumentOption) {
 	tb.Helper()
 
 	actualBytes, err := toYAMLBytes(actual)
@@ -93,7 +93,7 @@ func handleYAMLDiffs(
 }
 
 // toYAMLBytes converts various input types to []byte of YAML.
-func toYAMLBytes[T any](v T) ([]byte, error) {
+func toYAMLBytes(v any) ([]byte, error) {
 	if data, handled, err := bytesFromCommonInput(v); handled {
 		return data, err
 	}

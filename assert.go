@@ -294,10 +294,10 @@ func stringInputValue(value any) (string, bool) {
 	case []byte:
 		return string(v), true
 	case fmt.Stringer:
-		// A typed-nil Stringer is a non-nil interface whose String() would
+		// A typed-nil pointer Stringer is a non-nil interface whose String() would
 		// dereference a nil receiver, so treat it as an unsupported input
 		// rather than calling String() and panicking.
-		if isNil(v) {
+		if isNilReceiver(v) {
 			return "", false
 		}
 
@@ -449,24 +449,6 @@ func Matches(tb testing.TB, value any, pattern string, opts ...AssertOption) {
 	}
 }
 
-// StringEmpty asserts that s is an empty string ("").
-func StringEmpty(tb testing.TB, s string, opts ...AssertOption) {
-	tb.Helper()
-
-	if s != "" {
-		fail(tb, "StringEmpty", `""`, formatVal(s), opts)
-	}
-}
-
-// StringNotEmpty asserts that s is not an empty string ("").
-func StringNotEmpty(tb testing.TB, s string, opts ...AssertOption) {
-	tb.Helper()
-
-	if s == "" {
-		fail(tb, "StringNotEmpty", "non-empty string", `""`, opts)
-	}
-}
-
 // Panics asserts that the function panics when called.
 //
 //	testastic.Panics(t, func() {
@@ -521,6 +503,25 @@ func isNil(value any) bool {
 	switch v.Kind() {
 	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map,
 		reflect.Pointer, reflect.Slice, reflect.UnsafePointer:
+		return v.IsNil()
+	default:
+		return false
+	}
+}
+
+// isNilReceiver reports whether value is an untyped nil or a nil pointer, func,
+// interface, or unsafe pointer. Nil slices, maps, and channels are excluded so
+// zero-value slice or map types implementing io.Reader, fmt.Stringer, or Matcher
+// remain usable.
+func isNilReceiver(value any) bool {
+	if value == nil {
+		return true
+	}
+
+	v := reflect.ValueOf(value)
+	//nolint:exhaustive // Only nil-receiver kinds need checking.
+	switch v.Kind() {
+	case reflect.Func, reflect.Interface, reflect.Pointer, reflect.UnsafePointer:
 		return v.IsNil()
 	default:
 		return false

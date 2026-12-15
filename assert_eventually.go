@@ -8,8 +8,8 @@ import (
 )
 
 // EventuallyOption configures optional behavior for [Eventually],
-// [EventuallyTrue], [EventuallyFalse], [EventuallyEqual], [EventuallyNil],
-// [EventuallyNotNil], [EventuallyNoError], and [EventuallyError].
+// [EventuallyFalse], [EventuallyEqual], [EventuallyNil], [EventuallyNotNil],
+// [EventuallyNoError], and [EventuallyError].
 // Use [WithInterval], [WithMessage], or [WithMessagef] to create options.
 type EventuallyOption interface {
 	applyEventually(cfg *eventuallyConfig)
@@ -304,21 +304,6 @@ func Eventually(tb testing.TB, condition func() bool, timeout time.Duration, opt
 
 	cfg := newEventuallyConfig(opts...)
 	eventually(tb, "Eventually", condition, timeout, cfg)
-}
-
-// EventuallyTrue is an alias for Eventually for readability.
-// Timeout behavior matches [Eventually].
-//
-// Example:
-//
-//	testastic.EventuallyTrue(t, func() bool {
-//	    return isReady
-//	}, 3*time.Second)
-func EventuallyTrue(tb testing.TB, condition func() bool, timeout time.Duration, opts ...EventuallyOption) {
-	tb.Helper()
-
-	cfg := newEventuallyConfig(opts...)
-	eventually(tb, "EventuallyTrue", condition, timeout, cfg)
 }
 
 // EventuallyFalse retries until condition returns false.

@@ -345,10 +345,10 @@ func TestStructuredDiagnosticUnequalArrays(t *testing.T) {
 
 	formats := []struct {
 		name   string
-		assert func(testing.TB, string, string, ...testastic.DocumentOption)
+		assert func(testing.TB, string, any, ...testastic.DocumentOption)
 	}{
-		{name: "JSON", assert: testastic.AssertJSON[string]},
-		{name: "YAML", assert: testastic.AssertYAML[string]},
+		{name: "JSON", assert: testastic.AssertJSON},
+		{name: "YAML", assert: testastic.AssertYAML},
 	}
 	cases := []struct {
 		name       string
@@ -403,10 +403,10 @@ func TestUnorderedObjectAssertions(t *testing.T) {
 
 	formats := []struct {
 		name   string
-		assert func(testing.TB, string, string, ...testastic.DocumentOption)
+		assert func(testing.TB, string, any, ...testastic.DocumentOption)
 	}{
-		{"JSON", testastic.AssertJSON[string]},
-		{"YAML", testastic.AssertYAML[string]},
+		{"JSON", testastic.AssertJSON},
+		{"YAML", testastic.AssertYAML},
 	}
 
 	for _, format := range formats {
@@ -431,6 +431,7 @@ func TestUnorderedObjectAssertions(t *testing.T) {
 				t.Run(scenario.name, func(t *testing.T) {
 					t.Parallel()
 
+					// given: an expected array of objects and unordered comparison options
 					path := filepath.Join(t.TempDir(), "expected")
 					expected := `[{"id":"a","active":true},{"id":"b","active":false}]`
 					err := os.WriteFile(path, []byte(expected), 0o600)
@@ -442,7 +443,11 @@ func TestUnorderedObjectAssertions(t *testing.T) {
 					}
 
 					mt := &mockT{}
+
+					// when: asserting against the scenario's actual array
 					format.assert(mt, path, scenario.actual, opts...)
+
+					// then: the failure outcome matches the scenario expectation
 					testastic.Equal(t, scenario.wantFail, mt.failed)
 				})
 			}
@@ -455,22 +460,25 @@ func TestUnorderedMixedObjectAssertions(t *testing.T) {
 
 	formats := []struct {
 		name   string
-		assert func(testing.TB, string, string, ...testastic.DocumentOption)
+		assert func(testing.TB, string, any, ...testastic.DocumentOption)
 	}{
-		{"JSON", testastic.AssertJSON[string]},
-		{"YAML", testastic.AssertYAML[string]},
+		{"JSON", testastic.AssertJSON},
+		{"YAML", testastic.AssertYAML},
 	}
 
 	for _, format := range formats {
 		t.Run(format.name, func(t *testing.T) {
 			t.Parallel()
 
+			// given: an expected array mixing objects, matchers, nested maps, strings, and numbers
 			path := filepath.Join(t.TempDir(), "expected")
 			expected := `[{"id":"a"},{"id":"{{anyString}}"},{"nested":{"id":"x"}},"tail",1]`
 			actual := `[1.0,"tail",{"id":"b"},{"nested":{"id":"x"}},{"id":"a"}]`
 			err := os.WriteFile(path, []byte(expected), 0o600)
 			testastic.NoError(t, err)
 
+			// when: asserting with IgnoreArrayOrder
+			// then: the assertion passes despite reordering and numeric representation differences
 			format.assert(t, path, actual, testastic.IgnoreArrayOrder())
 		})
 	}

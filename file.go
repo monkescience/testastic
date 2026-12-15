@@ -3,20 +3,19 @@ package testastic
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"strings"
 	"testing"
 )
 
 // errUnsupportedFileType is returned when an unsupported type is passed to AssertFile.
-var errUnsupportedFileType = errors.New("unsupported type, expected string, []byte, or io.Reader")
+var errUnsupportedFileType = errors.New("unsupported type, expected string, []byte, io.Reader, or fmt.Stringer")
 
 // AssertFile compares actual content against an expected file with template matcher support.
 // Supports {{anyString}}, {{regex `pattern`}}, and other matchers inline within text.
 //
-// Supported actual types: string, []byte, or io.Reader.
-func AssertFile[T any](tb testing.TB, expectedFile string, actual T, opts ...DocumentOption) {
+// Supported actual types: string, []byte, io.Reader, or fmt.Stringer.
+func AssertFile(tb testing.TB, expectedFile string, actual any, opts ...DocumentOption) {
 	tb.Helper()
 
 	actualStr, err := fileToString(actual)
@@ -77,22 +76,12 @@ func AssertFile[T any](tb testing.TB, expectedFile string, actual T, opts ...Doc
 		msg, formatFileDiffInline(comparison.displayExpected, actualLines))
 }
 
-func fileToString[T any](v T) (string, error) {
-	switch val := any(v).(type) {
-	case string:
-		return val, nil
-	case []byte:
-		return string(val), nil
-	case io.Reader:
-		data, err := io.ReadAll(val)
-		if err != nil {
-			return "", fmt.Errorf("failed to read from io.Reader: %w", err)
-		}
-
-		return string(data), nil
-	default:
-		return "", fmt.Errorf("unsupported file value of type %T: %w", v, errUnsupportedFileType)
+func fileToString(v any) (string, error) {
+	if data, handled, err := bytesFromTextInput(v); handled {
+		return string(data), err
 	}
+
+	return "", fmt.Errorf("unsupported file value of type %T: %w", v, errUnsupportedFileType)
 }
 
 func createExpectedTextFile(path string, actual []byte) error {
