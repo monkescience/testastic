@@ -1,7 +1,9 @@
 package testastic
 
 import (
+	"cmp"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strconv"
@@ -197,7 +199,7 @@ func MapNotHasValue[K comparable, V comparable](tb testing.TB, m map[K]V, value 
 }
 
 // MapEqual asserts that two maps have the same keys and values using == comparison.
-// Reports the first differing key found.
+// Reports the first differing key in deterministic sorted order.
 func MapEqual[K comparable, V comparable](tb testing.TB, expected, actual map[K]V, opts ...AssertOption) {
 	tb.Helper()
 
@@ -212,7 +214,15 @@ func MapEqual[K comparable, V comparable](tb testing.TB, expected, actual map[K]
 		return
 	}
 
-	for k, ev := range expected {
+	if maps.Equal(expected, actual) {
+		return
+	}
+
+	keys := slices.SortedFunc(maps.Keys(expected), compareMapKeys)
+
+	for _, k := range keys {
+		ev := expected[k]
+
 		av, ok := actual[k]
 		if !ok {
 			tb.Errorf(
@@ -232,6 +242,20 @@ func MapEqual[K comparable, V comparable](tb testing.TB, expected, actual map[K]
 			return
 		}
 	}
+}
+
+// compareMapKeys orders map keys deterministically, breaking formatVal ties
+// by concrete type and Go-syntax representation.
+func compareMapKeys[K comparable](a, b K) int {
+	if c := cmp.Compare(formatVal(a), formatVal(b)); c != 0 {
+		return c
+	}
+
+	if c := cmp.Compare(fmt.Sprintf("%T", a), fmt.Sprintf("%T", b)); c != 0 {
+		return c
+	}
+
+	return cmp.Compare(fmt.Sprintf("%#v", a), fmt.Sprintf("%#v", b))
 }
 
 // getLen returns the length of a collection, or -1 if not a collection type.

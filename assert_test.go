@@ -1018,6 +1018,53 @@ func TestMapEqual(t *testing.T) {
 			t.Error("expected MapEqual to fail due to value")
 		}
 	})
+
+	t.Run("fail reports differing key deterministically", func(t *testing.T) {
+		t.Parallel()
+
+		// given: two maps with multiple differing keys
+		expected := map[string]int{"c": 3, "a": 1, "b": 2}
+		actual := map[string]int{"c": 30, "a": 10, "b": 20}
+
+		// when: asserting map equality repeatedly
+		// then: the first differing key in sorted order is always reported
+		for range 20 {
+			mt := &mockT{}
+			testastic.MapEqual(mt, expected, actual)
+			testastic.RequireTrue(t, mt.failed)
+			testastic.Contains(t, mt.message, `diff at key "a":`)
+		}
+	})
+
+	t.Run("fail reports differing key deterministically on formatVal collisions", func(t *testing.T) {
+		t.Parallel()
+
+		// given: maps with distinct keys that format identically under %v
+		type pair struct {
+			a, b string
+		}
+
+		expectedAny := map[any]int{int(1): 10, int64(1): 20}
+		actualAny := map[any]int{int(1): 11, int64(1): 21}
+
+		expectedStruct := map[pair]int{{a: "x y", b: "z"}: 1, {a: "x", b: "y z"}: 2}
+		actualStruct := map[pair]int{{a: "x y", b: "z"}: 10, {a: "x", b: "y z"}: 20}
+
+		// when: asserting map equality repeatedly
+		// then: type and %#v tie-breaking keep the reported key deterministic
+		for range 20 {
+			mtAny := &mockT{}
+			testastic.MapEqual(mtAny, expectedAny, actualAny)
+			testastic.RequireTrue(t, mtAny.failed)
+			testastic.Contains(t, mtAny.message, "10")
+			testastic.Contains(t, mtAny.message, "11")
+
+			mtStruct := &mockT{}
+			testastic.MapEqual(mtStruct, expectedStruct, actualStruct)
+			testastic.RequireTrue(t, mtStruct.failed)
+			testastic.Contains(t, mtStruct.message, "10")
+		}
+	})
 }
 
 func TestErrorAs(t *testing.T) {
