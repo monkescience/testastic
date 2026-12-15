@@ -106,6 +106,18 @@
 //	testastic.True(t, condition)
 //	testastic.False(t, condition)
 //
+// # Fatal Assertions
+//
+// Every assertion has a fatal Require* counterpart (such as [RequireNoError],
+// [RequireEqual], [RequireNotNil], [RequireJSON], and [RequireEventually]) that
+// stops the test immediately via t.Fatalf on failure:
+//
+//	resp, err := http.Get(url)
+//	testastic.RequireNoError(t, err)
+//	defer resp.Body.Close()
+//
+//	testastic.AssertJSON(t, "testdata/user.expected.json", resp.Body)
+//
 // # Error Assertions
 //
 //	testastic.NoError(t, err)

@@ -18,7 +18,7 @@ type optionMeta struct {
 }
 
 // DocumentOption configures the behavior of document assertions ([AssertJSON],
-// [AssertYAML], [AssertHTML], and [AssertFile]).
+// [AssertYAML], [AssertHTML], [AssertFile], and their Require counterparts).
 // Use the provided option constructors (such as [IgnoreFields],
 // [IgnoreArrayOrder], [WithMessage], and [WithMessagef]) to create options.
 type DocumentOption interface {
@@ -26,7 +26,7 @@ type DocumentOption interface {
 }
 
 // AssertOption configures the behavior of general and collection assertions
-// (such as [Equal], [NoError], and [Len]).
+// (such as [Equal], [NoError], [Len], and their Require counterparts).
 // Use [WithMessage] or [WithMessagef] to attach failure context.
 type AssertOption interface {
 	applyAssert(cfg *assertConfig)
@@ -97,7 +97,7 @@ const (
 // WithMessage attaches a custom message to an assertion failure.
 // The message is stored verbatim without printf formatting, preserving literal
 // percent signs. It works with document, eventual, general, and collection
-// assertions.
+// assertions and their Require counterparts.
 func WithMessage(msg string) MessageOption {
 	return messageOption{message: msg}
 }
@@ -105,7 +105,8 @@ func WithMessage(msg string) MessageOption {
 // WithMessagef formats a custom message for an assertion failure using
 // [fmt.Sprintf]. Formatting happens eagerly on every call, even when the
 // assertion passes, so go vet can validate format verbs and arguments. It
-// works with document, eventual, general, and collection assertions.
+// works with document, eventual, general, and collection assertions and their
+// Require counterparts.
 func WithMessagef(format string, args ...any) MessageOption {
 	return messageOption{message: fmt.Sprintf(format, args...)}
 }

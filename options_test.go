@@ -40,10 +40,10 @@ func TestWithMessageAndWithMessagef_DocumentAssertions(t *testing.T) {
 		htmlPath := filepath.Join(dir, "expected.html")
 		filePath := filepath.Join(dir, "expected.txt")
 
-		testastic.NoError(t, os.WriteFile(jsonPath, []byte(`{"v": 1}`), 0o600))
-		testastic.NoError(t, os.WriteFile(yamlPath, []byte("v: 1\n"), 0o600))
-		testastic.NoError(t, os.WriteFile(htmlPath, []byte("<p>a</p>"), 0o600))
-		testastic.NoError(t, os.WriteFile(filePath, []byte("a\n"), 0o600))
+		testastic.RequireNoError(t, os.WriteFile(jsonPath, []byte(`{"v": 1}`), 0o600))
+		testastic.RequireNoError(t, os.WriteFile(yamlPath, []byte("v: 1\n"), 0o600))
+		testastic.RequireNoError(t, os.WriteFile(htmlPath, []byte("<p>a</p>"), 0o600))
+		testastic.RequireNoError(t, os.WriteFile(filePath, []byte("a\n"), 0o600))
 
 		mtJSON := &mockT{}
 		mtYAML := &mockT{}
@@ -57,13 +57,14 @@ func TestWithMessageAndWithMessagef_DocumentAssertions(t *testing.T) {
 			testastic.WithMessage("overwritten"),
 			testastic.WithMessagef("html case %d", 2),
 		)
-		testastic.AssertFile(mtFile, filePath, "b\n", testastic.WithMessage("file context"))
+		testastic.RequireFile(mtFile, filePath, "b\n", testastic.WithMessage("file context"))
 
-		// then: each header contains its formatted message
+		// then: each header contains its formatted message and RequireFile fails fatally
 		testastic.Contains(t, mtJSON.message, "AssertJSON ("+jsonPath+"): json case 1")
 		testastic.Contains(t, mtYAML.message, "AssertYAML ("+yamlPath+"): yaml 100% literal")
 		testastic.Contains(t, mtHTML.message, "AssertHTML ("+htmlPath+"): html case 2")
 		testastic.NotContains(t, mtHTML.message, "overwritten")
+		testastic.True(t, mtFile.fatal)
 		testastic.Contains(t, mtFile.message, "AssertFile ("+filePath+"): file context")
 	})
 
@@ -72,7 +73,7 @@ func TestWithMessageAndWithMessagef_DocumentAssertions(t *testing.T) {
 
 		// given: an expected JSON file and an empty WithMessage option
 		path := filepath.Join(t.TempDir(), "expected.json")
-		testastic.NoError(t, os.WriteFile(path, []byte(`{"v": 1}`), 0o600))
+		testastic.RequireNoError(t, os.WriteFile(path, []byte(`{"v": 1}`), 0o600))
 
 		mt := &mockT{}
 
@@ -113,7 +114,7 @@ func TestVariadicIgnoreAtOptions(t *testing.T) {
 		// given: an expected JSON file with two arrays whose elements are reordered in actual
 		path := filepath.Join(t.TempDir(), "expected.json")
 		expected := `{"items": [1, 2, 3], "tags": ["a", "b", "c"], "ordered": [10, 20]}`
-		testastic.NoError(t, os.WriteFile(path, []byte(expected), 0o600))
+		testastic.RequireNoError(t, os.WriteFile(path, []byte(expected), 0o600))
 
 		actual := `{"items": [3, 1, 2], "tags": ["c", "a", "b"], "ordered": [10, 20]}`
 
@@ -135,7 +136,7 @@ func TestVariadicIgnoreAtOptions(t *testing.T) {
 		// given: expected HTML with two lists whose children are reordered in actual
 		path := filepath.Join(t.TempDir(), "expected.html")
 		expected := `<div><ul><li>a</li><li>b</li></ul><ol><li>1</li><li>2</li></ol></div>`
-		testastic.NoError(t, os.WriteFile(path, []byte(expected), 0o600))
+		testastic.RequireNoError(t, os.WriteFile(path, []byte(expected), 0o600))
 
 		actual := `<div><ul><li>b</li><li>a</li></ul><ol><li>2</li><li>1</li></ol></div>`
 
@@ -152,7 +153,7 @@ func TestVariadicIgnoreAtOptions(t *testing.T) {
 		// given: expected HTML with two differing attributes on distinct elements
 		path := filepath.Join(t.TempDir(), "expected.html")
 		expected := `<div><a id="a1" href="/home">Home</a><span class="old">Text</span></div>`
-		testastic.NoError(t, os.WriteFile(path, []byte(expected), 0o600))
+		testastic.RequireNoError(t, os.WriteFile(path, []byte(expected), 0o600))
 
 		actual := `<div><a id="a2" href="/home">Home</a><span class="new">Text</span></div>`
 
@@ -172,7 +173,7 @@ func TestDocumentInputHandling(t *testing.T) {
 
 		// given: an expected text file and a fmt.Stringer actual value
 		path := filepath.Join(t.TempDir(), "expected.txt")
-		testastic.NoError(t, os.WriteFile(path, []byte("hello from stringer\n"), 0o600))
+		testastic.RequireNoError(t, os.WriteFile(path, []byte("hello from stringer\n"), 0o600))
 
 		actual := &textStringer{content: "hello from stringer\n"}
 
@@ -285,10 +286,10 @@ func TestNilOptionsIgnoredAcrossAllFamilies(t *testing.T) {
 		htmlPath := filepath.Join(dir, "doc.html")
 		filePath := filepath.Join(dir, "doc.txt")
 
-		testastic.NoError(t, os.WriteFile(jsonPath, []byte(`{"a": 1}`), 0o600))
-		testastic.NoError(t, os.WriteFile(yamlPath, []byte("a: 1\n"), 0o600))
-		testastic.NoError(t, os.WriteFile(htmlPath, []byte("<p>ok</p>"), 0o600))
-		testastic.NoError(t, os.WriteFile(filePath, []byte("ok\n"), 0o600))
+		testastic.RequireNoError(t, os.WriteFile(jsonPath, []byte(`{"a": 1}`), 0o600))
+		testastic.RequireNoError(t, os.WriteFile(yamlPath, []byte("a: 1\n"), 0o600))
+		testastic.RequireNoError(t, os.WriteFile(htmlPath, []byte("<p>ok</p>"), 0o600))
+		testastic.RequireNoError(t, os.WriteFile(filePath, []byte("ok\n"), 0o600))
 
 		var (
 			nilDocOpt        testastic.DocumentOption

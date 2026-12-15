@@ -9,7 +9,7 @@ import (
 
 // EventuallyOption configures optional behavior for [Eventually],
 // [EventuallyFalse], [EventuallyEqual], [EventuallyNil], [EventuallyNotNil],
-// [EventuallyNoError], and [EventuallyError].
+// [EventuallyNoError], [EventuallyError], and their Require counterparts.
 // Use [WithInterval], [WithMessage], or [WithMessagef] to create options.
 type EventuallyOption interface {
 	applyEventually(cfg *eventuallyConfig)

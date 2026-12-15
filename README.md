@@ -150,11 +150,13 @@ precedence over the other settings.
 
 ## General Assertions
 
+Every assertion has a fatal `Require*` counterpart (`RequireEqual`, `RequireNoError`, `RequireNotNil`, `RequireJSON`, `RequireEventually`, etc.) that stops the test immediately on failure, useful for preconditions like guarding against nil pointers before dereferencing.
+
 General and collection assertions also accept `WithMessage` and `WithMessagef` options:
 
 ```go
 testastic.Equal(t, want, got, testastic.WithMessagef("user %d status", userID))
-testastic.NoError(t, err, testastic.WithMessage("fetch user"))
+testastic.RequireNoError(t, err, testastic.WithMessage("fetch user"))
 ```
 
 ### Equality
