@@ -116,11 +116,16 @@ type yamlComparison struct {
 	differences []difference
 	documents   []treeComparison
 	actual      yamlDocuments
+	config      *config
 }
 
 func compareYAMLDocuments(expected, actual yamlDocuments, cfg *config) yamlComparison {
 	stream := newYAMLStreamContext(len(expected), len(actual), cfg)
-	result := yamlComparison{documents: make([]treeComparison, len(expected)), actual: actual}
+	result := yamlComparison{
+		documents: make([]treeComparison, len(expected)),
+		actual:    actual,
+		config:    cfg,
+	}
 
 	for index := range max(len(expected), len(actual)) {
 		document := stream.document(index)
@@ -147,6 +152,8 @@ func compareYAMLDocuments(expected, actual yamlDocuments, cfg *config) yamlCompa
 }
 
 func (c yamlComparison) diagnostic() (yamlDocuments, yamlDocuments) {
+	stream := newYAMLStreamContext(len(c.documents), len(c.actual), c.config)
+
 	expected := make(yamlDocuments, len(c.documents))
 	for index, document := range c.documents {
 		expected[index] = document.diagnostic().expected
@@ -154,7 +161,8 @@ func (c yamlComparison) diagnostic() (yamlDocuments, yamlDocuments) {
 
 	actual := make(yamlDocuments, len(c.actual))
 	for index, document := range c.actual {
-		actual[index] = cleanMatchersForDisplay(document)
+		docCtx := stream.document(index)
+		actual[index] = diagnosticActual(document, docCtx.path, docCtx.config)
 	}
 
 	return expected, actual

@@ -1,7 +1,9 @@
 package testastic_test
 
 import (
+	"encoding/json"
 	"fmt"
+	"strconv"
 	"testing"
 	"time"
 
@@ -220,36 +222,25 @@ func ExampleWithMatcher() {
 	//       testastic.WithMatcher("orderID", func(args string) (testastic.Matcher, error) {
 	//           return &orderIDMatcher{}, nil
 	//       }),
+	//       testastic.WithMatcher("currency", func(args string) (testastic.Matcher, error) {
+	//           return &currencyMatcher{currency: args}, nil
+	//       }),
 	//   )
-	fmt.Println("See godoc for WithMatcher usage")
-	// Output: See godoc for WithMatcher usage
-}
-
-func ExampleRegisterMatcher() {
-	// Register a custom matcher for domain-specific validation.
-	// This is typically done in TestMain or an init function.
-
-	// Example: matcher for order IDs with format "ORD-XXXXXX"
-	testastic.RegisterMatcher("orderID", func(args string) (testastic.Matcher, error) {
-		return &orderIDMatcher{}, nil
-	})
-
-	// Example: matcher with arguments for currency amounts
-	testastic.RegisterMatcher("currency", func(args string) (testastic.Matcher, error) {
-		// args contains everything after the matcher name
-		// e.g., for {{currency USD}}, args would be "USD"
-		return &currencyMatcher{currency: args}, nil
-	})
-
-	// Now use in expected JSON files:
+	//
+	// Expected JSON file:
 	//
 	//   {
 	//     "orderId": "{{orderID}}",
 	//     "total": "{{currency USD}}"
 	//   }
-
-	fmt.Println("Custom matchers registered")
-	// Output: Custom matchers registered
+	//
+	// Reuse a package-level DocumentOption variable across tests:
+	//
+	//   var withOrderID = testastic.WithMatcher("orderID", func(args string) (testastic.Matcher, error) {
+	//       return &orderIDMatcher{}, nil
+	//   })
+	fmt.Println("See godoc for WithMatcher usage")
+	// Output: See godoc for WithMatcher usage
 }
 
 // orderIDMatcher matches order IDs with format "ORD-XXXXXX".
@@ -265,19 +256,26 @@ func (m *orderIDMatcher) Match(actual any) bool {
 }
 
 func (m *orderIDMatcher) String() string {
-	return "{{orderID}}"
+	return "an order ID (ORD-XXXXXX)"
 }
 
-// currencyMatcher matches currency amounts for a specific currency.
+// currencyMatcher matches non-negative numeric amounts across JSON and YAML.
 type currencyMatcher struct {
 	currency string
 }
 
 func (m *currencyMatcher) Match(actual any) bool {
-	// Simplified example: just check it's a positive number
 	switch v := actual.(type) {
+	case json.Number:
+		f, err := strconv.ParseFloat(v.String(), 64)
+
+		return err == nil && f >= 0
 	case float64:
 		return v >= 0
+	case int64:
+		return v >= 0
+	case uint64:
+		return true
 	case int:
 		return v >= 0
 	}
@@ -286,7 +284,7 @@ func (m *currencyMatcher) Match(actual any) bool {
 }
 
 func (m *currencyMatcher) String() string {
-	return fmt.Sprintf("{{currency %s}}", m.currency)
+	return fmt.Sprintf("a non-negative %s amount", m.currency)
 }
 
 // Ensure matchers implement the interface.

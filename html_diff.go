@@ -40,7 +40,7 @@ func diagnosticHTMLNodes(
 	}
 
 	if expected.Type == htmlElement &&
-		(cfg.isElementIgnored(expected.Tag) || cfg.isHTMLFieldIgnored(expPath, expected.Tag)) {
+		(cfg.isElementIgnored(expected.Tag) || cfg.isElementPathIgnored(expPath)) {
 		return nil, nil
 	}
 
@@ -350,7 +350,7 @@ func filterHTMLForDiff(node *htmlNode, path string, cfg *config) *htmlNode {
 }
 
 func filterHTMLElementForDiff(node *htmlNode, path string, cfg *config) *htmlNode {
-	if cfg.isElementIgnored(node.Tag) || cfg.isHTMLFieldIgnored(node.Path, node.Tag) {
+	if cfg.isElementIgnored(node.Tag) || cfg.isElementPathIgnored(path) || cfg.isElementPathIgnored(node.Path) {
 		return nil
 	}
 
@@ -395,16 +395,30 @@ func filterHTMLAttrsForDiff(attrs map[string]any, path string, cfg *config) map[
 // renderHTMLValue keeps matcher expressions unescaped so updated golden files
 // round-trip through the pre-HTML matcher parser. When raw is true (for raw-text
 // elements such as script and style), literal text is written unescaped as well.
-func renderHTMLValue(val any, raw bool) string {
+func renderHTMLValue(val any, raw, preserveOriginal bool) string {
 	if emb, ok := val.(*embeddedMatcher); ok {
 		return renderEmbeddedHTMLValue(emb, raw)
 	}
 
 	if m, ok := val.(Matcher); ok {
+		if preserveOriginal {
+			return templateOriginal(m)
+		}
+
 		return m.String()
 	}
 
 	return escapeHTMLText(getString(val), raw)
+}
+
+func renderHTMLComment(val any, preserveOriginal bool) string {
+	if preserveOriginal {
+		if m, ok := val.(Matcher); ok {
+			return templateOriginal(m)
+		}
+	}
+
+	return getString(val)
 }
 
 func renderEmbeddedHTMLValue(emb *embeddedMatcher, raw bool) string {
@@ -429,10 +443,19 @@ func escapeHTMLText(text string, raw bool) string {
 	return html.EscapeString(text)
 }
 
-// renderPrettyHTML renders an htmlNode tree as formatted HTML string.
-//
-//nolint:gocognit,funlen // HTML rendering requires handling multiple cases and statements.
+// renderPrettyHTML renders an htmlNode tree as formatted HTML string for diffs.
 func renderPrettyHTML(node *htmlNode, indent int) string {
+	return renderPrettyHTMLWithMode(node, indent, false)
+}
+
+// renderPrettyHTMLForUpdate renders an htmlNode tree for golden-file updates,
+// preserving original template expressions.
+func renderPrettyHTMLForUpdate(node *htmlNode, indent int) string {
+	return renderPrettyHTMLWithMode(node, indent, true)
+}
+
+//nolint:gocognit,funlen // HTML rendering requires handling multiple cases and statements.
+func renderPrettyHTMLWithMode(node *htmlNode, indent int, preserveOriginal bool) string {
 	if node == nil {
 		return ""
 	}
@@ -451,7 +474,7 @@ func renderPrettyHTML(node *htmlNode, indent int) string {
 					sb.WriteString("\n")
 				}
 
-				sb.WriteString(renderPrettyHTML(child, indent))
+				sb.WriteString(renderPrettyHTMLWithMode(child, indent, preserveOriginal))
 			}
 
 			return sb.String()
@@ -477,7 +500,7 @@ func renderPrettyHTML(node *htmlNode, indent int) string {
 				sb.WriteString(" ")
 				sb.WriteString(name)
 				sb.WriteString("=\"")
-				sb.WriteString(renderHTMLValue(val, false))
+				sb.WriteString(renderHTMLValue(val, false, preserveOriginal))
 				sb.WriteString("\"")
 			}
 		}
@@ -491,7 +514,7 @@ func renderPrettyHTML(node *htmlNode, indent int) string {
 		sb.WriteString(">")
 
 		if len(children) == 1 && children[0].Type == htmlText {
-			sb.WriteString(renderHTMLValue(children[0].Text, isRawTextElement(node.Tag)))
+			sb.WriteString(renderHTMLValue(children[0].Text, isRawTextElement(node.Tag), preserveOriginal))
 			sb.WriteString("</")
 			sb.WriteString(node.Tag)
 			sb.WriteString(">")
@@ -502,7 +525,7 @@ func renderPrettyHTML(node *htmlNode, indent int) string {
 		if len(children) > 0 {
 			for _, child := range children {
 				sb.WriteString("\n")
-				sb.WriteString(renderPrettyHTML(child, indent+1))
+				sb.WriteString(renderPrettyHTMLWithMode(child, indent+1, preserveOriginal))
 			}
 
 			sb.WriteString("\n")
@@ -517,13 +540,13 @@ func renderPrettyHTML(node *htmlNode, indent int) string {
 		text := getTextContent(node)
 		if strings.TrimSpace(text) != "" {
 			sb.WriteString(indentStr)
-			sb.WriteString(strings.TrimSpace(renderHTMLValue(node.Text, false)))
+			sb.WriteString(strings.TrimSpace(renderHTMLValue(node.Text, false, preserveOriginal)))
 		}
 
 	case htmlComment:
 		sb.WriteString(indentStr)
 		sb.WriteString("<!--")
-		sb.WriteString(getString(node.Text))
+		sb.WriteString(renderHTMLComment(node.Text, preserveOriginal))
 		sb.WriteString("-->")
 
 	case htmlDoctype:

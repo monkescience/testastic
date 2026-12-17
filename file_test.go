@@ -291,7 +291,7 @@ func writeFileExpected(t *testing.T, content string) string {
 func TestAssertFile_CustomMatcherActuallyValidates(t *testing.T) {
 	t.Parallel()
 
-	testastic.RegisterMatcher("auditOrderID", func(string) (testastic.Matcher, error) {
+	matcherOpt := testastic.WithMatcher("auditOrderID", func(string) (testastic.Matcher, error) {
 		return auditOrderIDMatcher{}, nil
 	})
 
@@ -300,10 +300,13 @@ func TestAssertFile_CustomMatcherActuallyValidates(t *testing.T) {
 	t.Run("rejects a value the custom matcher rejects", func(t *testing.T) {
 		t.Parallel()
 
+		// given: a text file expecting an order ID matcher
 		mt := &mockT{}
 
-		testastic.AssertFile(mt, expectedFile, "id: total-garbage")
+		// when: asserting against an invalid value
+		testastic.AssertFile(mt, expectedFile, "id: total-garbage", matcherOpt)
 
+		// then: the assertion fails
 		if !mt.failed {
 			t.Error("expected custom matcher to reject 'total-garbage'")
 		}
@@ -312,10 +315,13 @@ func TestAssertFile_CustomMatcherActuallyValidates(t *testing.T) {
 	t.Run("accepts a value the custom matcher accepts", func(t *testing.T) {
 		t.Parallel()
 
+		// given: a text file expecting an order ID matcher
 		mt := &mockT{}
 
-		testastic.AssertFile(mt, expectedFile, "id: ORD-12345")
+		// when: asserting against a valid order ID
+		testastic.AssertFile(mt, expectedFile, "id: ORD-12345", matcherOpt)
 
+		// then: the assertion passes
 		if mt.failed {
 			t.Errorf("expected custom matcher to accept 'ORD-12345', got: %s", mt.message)
 		}
@@ -329,10 +335,10 @@ func TestAssertFile_CustomMatcherActuallyValidates(t *testing.T) {
 
 		// when: comparing values rejected and accepted by the custom matcher
 		rejected := &mockT{}
-		testastic.AssertFile(rejected, expectedWithCapture, "foo garbage")
+		testastic.AssertFile(rejected, expectedWithCapture, "foo garbage", matcherOpt)
 
 		accepted := &mockT{}
-		testastic.AssertFile(accepted, expectedWithCapture, "foo ORD-12345")
+		testastic.AssertFile(accepted, expectedWithCapture, "foo ORD-12345", matcherOpt)
 
 		// then: each matcher receives its own captured value
 		if !rejected.failed {
@@ -397,9 +403,9 @@ func TestAssertFile_WhitespaceOnlyDirectiveIsFatal(t *testing.T) {
 func TestAssertFile_FailureDisplayReusesSemanticVerdict(t *testing.T) {
 	t.Parallel()
 
+	// given: a rejecting custom matcher registered with WithMatcher
 	calls := &atomic.Int32{}
-
-	testastic.RegisterMatcher("architectureRejectText", func(string) (testastic.Matcher, error) {
+	matcherOpt := testastic.WithMatcher("architectureRejectText", func(string) (testastic.Matcher, error) {
 		return architectureRejectTextMatcher{calls: calls}, nil
 	})
 
@@ -407,8 +413,10 @@ func TestAssertFile_FailureDisplayReusesSemanticVerdict(t *testing.T) {
 
 	mt := &mockT{}
 
-	testastic.AssertFile(mt, expectedFile, "id: garbage")
+	// when: asserting against a non-matching line
+	testastic.AssertFile(mt, expectedFile, "id: garbage", matcherOpt)
 
+	// then: failure display reuses the single matcher evaluation
 	if !mt.failed || mt.fatal {
 		t.Errorf("expected a nonfatal semantic mismatch, got: %s", mt.message)
 	}

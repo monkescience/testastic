@@ -17,7 +17,9 @@ type lineMatcher struct {
 
 type fileMatcherPreparer struct{}
 
-func (fileMatcherPreparer) prepare(source string) (preparedMatcherSource, error) {
+func (fileMatcherPreparer) prepare(source string, opts matcherCompileOptions) (preparedMatcherSource, error) {
+	openDelim, closeDelim := opts.delimiters()
+
 	return preparedMatcherSource{
 		source: source,
 		sites: matcherSourceSites(
@@ -25,6 +27,8 @@ func (fileMatcherPreparer) prepare(source string) (preparedMatcherSource, error)
 			matcherSourceRules{
 				unclosedBacktickConsumes:    true,
 				unclosedDoubleQuoteConsumes: true,
+				openDelim:                   openDelim,
+				closeDelim:                  closeDelim,
 			},
 			rawMatcherPlaceholder,
 		),
@@ -35,8 +39,8 @@ func (fileMatcherPreparer) prepare(source string) (preparedMatcherSource, error)
 	}, nil
 }
 
-func parseLine(line string, scoped map[string]MatcherFactory) (*lineMatcher, error) {
-	program, err := compileMatcherProgram(line, fileMatcherPreparer{}, scoped)
+func parseLine(line string, opts matcherCompileOptions) (*lineMatcher, error) {
+	program, err := compileMatcherProgram(line, fileMatcherPreparer{}, opts)
 	if err != nil {
 		compileErr, ok := errors.AsType[*matcherCompileError](err)
 		if ok {

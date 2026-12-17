@@ -476,13 +476,13 @@ func TestAssertHTML(t *testing.T) {
 		}
 	})
 
-	t.Run("ignore fields by path", func(t *testing.T) {
+	t.Run("ignore element by path", func(t *testing.T) {
 		t.Parallel()
 
 		// given: an expected HTML file with a subtree that should be ignored
-		expectedFile := filepath.Join(t.TempDir(), "ignore-fields-path.html")
+		expectedFile := filepath.Join(t.TempDir(), "ignore-element-path.html")
 
-		err := os.WriteFile(expectedFile, []byte(`<div><span>expected</span><p>stable</p></div>`), 0o644)
+		err := os.WriteFile(expectedFile, []byte(`<div><span>expected</span><p>stable</p></div>`), 0o600)
 		if err != nil {
 			t.Fatalf("write expected file: %v", err)
 		}
@@ -490,12 +490,12 @@ func TestAssertHTML(t *testing.T) {
 		mt := &mockT{}
 		actual := `<div><span>actual</span><p>stable</p></div>`
 
-		// when: asserting with IgnoreFields for the span path
-		testastic.AssertHTML(mt, expectedFile, actual, testastic.IgnoreFields("html > body > div > span"))
+		// when: asserting with IgnoreElementAt for the span path
+		testastic.AssertHTML(mt, expectedFile, actual, testastic.IgnoreElementAt("html > body > div > span"))
 
 		// then: the targeted subtree is excluded from comparison
 		if mt.failed {
-			t.Errorf("expected ignored HTML field path to be skipped, got: %s", mt.message)
+			t.Errorf("expected ignored HTML element path to be skipped, got: %s", mt.message)
 		}
 	})
 
@@ -1090,7 +1090,7 @@ func TestAssertHTML_UnknownEmbeddedMatcherIsFatalAndActionable(t *testing.T) {
 		"line 2",
 		"column 16",
 		`expression "definitelyNotARegisteredMatcher"`,
-		"RegisterMatcher",
+		"WithMatcher",
 	} {
 		if !strings.Contains(mt.message, part) {
 			t.Errorf("expected message %q to contain %q", mt.message, part)
@@ -1121,17 +1121,19 @@ func TestAssertHTML_InvalidEmbeddedMatcherIsFatalAndActionable(t *testing.T) {
 func TestAssertHTML_EmbeddedCustomMatcherUsesSemanticResultOnce(t *testing.T) {
 	t.Parallel()
 
+	// given: an expected HTML file using a scoped custom matcher in an attribute
 	calls := &atomic.Int32{}
-
-	testastic.RegisterMatcher("architectureHTMLExact", func(arguments string) (testastic.Matcher, error) {
+	matcherOpt := testastic.WithMatcher("architectureHTMLExact", func(arguments string) (testastic.Matcher, error) {
 		return architectureHTMLExactMatcher{want: arguments, calls: calls}, nil
 	})
 
 	expectedFile := writeHTMLExpected(t, `<div id="id-{{architectureHTMLExact ORD-123}}"></div>`)
 
+	// when: asserting against a non-matching and matching attribute value
 	rejected := &mockT{}
-	testastic.AssertHTML(rejected, expectedFile, `<div id="id-garbage"></div>`)
+	testastic.AssertHTML(rejected, expectedFile, `<div id="id-garbage"></div>`, matcherOpt)
 
+	// then: rejection is non-fatal and invokes Match once
 	if !rejected.failed || rejected.fatal {
 		t.Errorf("expected a nonfatal semantic mismatch, got: %s", rejected.message)
 	}
@@ -1142,9 +1144,11 @@ func TestAssertHTML_EmbeddedCustomMatcherUsesSemanticResultOnce(t *testing.T) {
 
 	calls.Store(0)
 
+	// when: asserting against a matching attribute value
 	accepted := &mockT{}
-	testastic.AssertHTML(accepted, expectedFile, `<div id="id-ORD-123"></div>`)
+	testastic.AssertHTML(accepted, expectedFile, `<div id="id-ORD-123"></div>`, matcherOpt)
 
+	// then: acceptance succeeds and invokes Match once
 	if accepted.failed {
 		t.Errorf("expected the semantic matcher to accept, got: %s", accepted.message)
 	}
@@ -1583,7 +1587,7 @@ func TestAssertHTML_DiagnosticDiffOmitsMatchedMatchersAndIgnoredNodes(t *testing
 		testastic.Contains(t, mt.message, "<li>changed</li>")
 	})
 
-	t.Run("shows diff for non-ignored repeated sibling when IgnoreFields targets first sibling path", func(t *testing.T) {
+	t.Run("shows diff for non-ignored sibling when IgnoreElementAt targets first sibling", func(t *testing.T) {
 		t.Parallel()
 
 		// given: expected HTML with two sibling spans and actual missing the second span
@@ -1591,8 +1595,8 @@ func TestAssertHTML_DiagnosticDiffOmitsMatchedMatchersAndIgnoredNodes(t *testing
 		actual := `<div><span>first</span></div>`
 		mt := &mockT{}
 
-		// when: asserting HTML with IgnoreFields targeting only the first span path
-		testastic.AssertHTML(mt, expectedFile, actual, testastic.IgnoreFields("html > body > div > span"))
+		// when: asserting HTML with IgnoreElementAt targeting only the first span path
+		testastic.AssertHTML(mt, expectedFile, actual, testastic.IgnoreElementAt("html > body > div > span"))
 
 		// then: the assertion fails and displays the removed second span in the diff
 		testastic.RequireTrue(t, mt.failed, testastic.WithMessage("expected mismatch on second <span>"))

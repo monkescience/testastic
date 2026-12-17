@@ -1,6 +1,9 @@
 package testastic
 
-import "fmt"
+import (
+	"fmt"
+	"strconv"
+)
 
 func compareFileLines(expected, actual []string) []difference {
 	var diffs []difference
@@ -58,43 +61,14 @@ func compareFileLines(expected, actual []string) []difference {
 }
 
 func lineNumberPath(lineNum int) string {
-	return "line " + itoa(lineNum)
-}
-
-// itoa converts int to string without importing strconv.
-func itoa(i int) string {
-	if i == 0 {
-		return "0"
-	}
-
-	var b [20]byte
-
-	pos := len(b)
-	neg := i < 0
-
-	if neg {
-		i = -i
-	}
-
-	for i > 0 {
-		pos--
-		b[pos] = byte('0' + i%10)
-		i /= 10
-	}
-
-	if neg {
-		pos--
-		b[pos] = '-'
-	}
-
-	return string(b[pos:])
+	return "line " + strconv.Itoa(lineNum)
 }
 
 // compareFileLinesWithMatchers compares expected and actual lines, supporting
 // matchers. It returns an error if an expected line contains an invalid or
 // unknown matcher, which is caller misuse rather than a comparison result.
 func compareFileLinesWithMatchers(expected, actual []string) ([]difference, error) {
-	comparison, err := compareFileLinesWithMatcherReport(expected, actual, nil)
+	comparison, err := compareFileLinesWithMatcherReport(expected, actual, matcherCompileOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -109,11 +83,11 @@ type fileComparison struct {
 	matchedLines    []bool
 }
 
-func parseFileLines(expected []string, scoped map[string]MatcherFactory) ([]*lineMatcher, error) {
+func parseFileLines(expected []string, opts matcherCompileOptions) ([]*lineMatcher, error) {
 	parsedLines := make([]*lineMatcher, len(expected))
 
 	for i, line := range expected {
-		parsed, err := parseLine(line, scoped)
+		parsed, err := parseLine(line, opts)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", lineNumberPath(i+1), err)
 		}
@@ -126,9 +100,9 @@ func parseFileLines(expected []string, scoped map[string]MatcherFactory) ([]*lin
 
 func compareFileLinesWithMatcherReport(
 	expected, actual []string,
-	scoped map[string]MatcherFactory,
+	opts matcherCompileOptions,
 ) (fileComparison, error) {
-	parsedLines, err := parseFileLines(expected, scoped)
+	parsedLines, err := parseFileLines(expected, opts)
 	if err != nil {
 		return fileComparison{}, err
 	}

@@ -83,15 +83,22 @@ type config struct {
 	IgnoreComments        bool
 	PreserveWhitespace    bool
 	IgnoredElements       []string
+	IgnoredElementPaths   []string
 	IgnoredAttributes     []string
 	IgnoredAttributePaths []string
 
-	Matchers      map[string]MatcherFactory
-	MatcherErrors []error
+	Matchers        map[string]MatcherFactory
+	MatcherErrors   []error
+	DisableMatchers bool
+	OpenDelim       string
+	CloseDelim      string
+	DelimErrors     []error
 
 	// applied tracks which options were set for validation.
 	applied []optionMeta
 }
+
+var errInvalidDelimiters = errors.New("delimiters must not be empty")
 
 const (
 	assertJSON assertType = "json"
@@ -118,14 +125,11 @@ func WithMessagef(format string, args ...any) MessageOption {
 }
 
 // WithMatcher registers a custom matcher scoped to a single document assertion
-// call without mutating the global registry. Repeated calls with different
-// names accumulate, and repeated calls with the same name use last-wins
-// semantics. Scoped matchers take precedence over global matchers registered
-// with [RegisterMatcher].
+// call. Repeated calls with different names accumulate, and repeated calls with
+// the same name use last-wins semantics.
 //
-// Passing an invalid name (must match ^[A-Za-z_][A-Za-z0-9_-]*$, same rules as
-// [RegisterMatcher]), a nil factory, or a built-in matcher name fails the
-// assertion fatally.
+// Passing an invalid name (must match ^[A-Za-z_][A-Za-z0-9_-]*$), a nil
+// factory, or a built-in matcher name fails the assertion fatally.
 func WithMatcher(name string, factory MatcherFactory) DocumentOption {
 	return documentOptionFunc(func(c *config) {
 		err := validateMatcherRegistration(name, factory)
@@ -143,7 +147,36 @@ func WithMatcher(name string, factory MatcherFactory) DocumentOption {
 	})
 }
 
-// IgnoreFields excludes the specified fields from comparison.
+// DisableMatchers treats expected file content literally, disabling template
+// matcher parsing. Use this when asserting files that contain literal {{...}}
+// syntax such as Go templates, Helm charts, or GitHub Actions workflows.
+func DisableMatchers() DocumentOption {
+	return documentOptionFunc(func(c *config) {
+		c.DisableMatchers = true
+	})
+}
+
+// WithDelimiters overrides the template matcher delimiters (default "{{" and
+// "}}") for a single document assertion. Both left and right must be non-empty.
+// Use this when an expected file contains literal {{...}} text alongside
+// dynamic matchers (for example, WithDelimiters("[[", "]]")).
+func WithDelimiters(left, right string) DocumentOption {
+	return documentOptionFunc(func(c *config) {
+		if left == "" || right == "" {
+			c.DelimErrors = append(
+				c.DelimErrors,
+				fmt.Errorf("invalid delimiters (%q, %q): %w", left, right, errInvalidDelimiters),
+			)
+
+			return
+		}
+
+		c.OpenDelim = left
+		c.CloseDelim = right
+	})
+}
+
+// IgnoreFields excludes the specified fields from JSON or YAML comparison.
 // Fields can be specified by name (matches at any depth) or by full path.
 //
 // By name (matches all occurrences):
@@ -163,7 +196,7 @@ func IgnoreFields(fields ...string) DocumentOption {
 		c.IgnoredFields = append(c.IgnoredFields, fields...)
 		c.applied = append(c.applied, optionMeta{
 			name:        "IgnoreFields",
-			supportedBy: []assertType{assertJSON, assertYAML, assertHTML},
+			supportedBy: []assertType{assertJSON, assertYAML},
 		})
 	})
 }
@@ -203,8 +236,8 @@ func IgnoreArrayOrderAt(paths ...string) DocumentOption {
 }
 
 // Update forces updating the expected file with the actual value.
-// This is equivalent to running tests with the -update flag or
-// setting TESTASTIC_UPDATE=true.
+// This is equivalent to setting TESTASTIC_UPDATE=true (or passing -update when
+// your test package registers that flag).
 //
 // Use this option when you need to programmatically update expected files:
 //
@@ -274,6 +307,20 @@ func IgnoreElements(tags ...string) DocumentOption {
 	})
 }
 
+// IgnoreElementAt excludes HTML elements at the specified paths from comparison.
+// Paths use " > " separators. The first sibling of a tag has no index suffix,
+// and subsequent siblings use zero-based indices, e.g.,
+// "html > body > div > span" (first span) or "html > body > div[1]" (second div).
+func IgnoreElementAt(paths ...string) DocumentOption {
+	return documentOptionFunc(func(c *config) {
+		c.IgnoredElementPaths = append(c.IgnoredElementPaths, paths...)
+		c.applied = append(c.applied, optionMeta{
+			name:        "IgnoreElementAt",
+			supportedBy: []assertType{assertHTML},
+		})
+	})
+}
+
 // IgnoreAttributes excludes the specified attribute names from HTML comparison globally.
 func IgnoreAttributes(attrs ...string) DocumentOption {
 	return documentOptionFunc(func(c *config) {
@@ -318,6 +365,12 @@ func validateDocumentConfig(tb testing.TB, assertName string, target assertType,
 		return false
 	}
 
+	if len(cfg.DelimErrors) > 0 {
+		tb.Fatalf("testastic: invalid delimiter option for %s: %v", assertName, errors.Join(cfg.DelimErrors...))
+
+		return false
+	}
+
 	if unsupported := cfg.validateOptions(target); len(unsupported) > 0 {
 		tb.Fatalf("testastic: unsupported options for %s: %s", assertName, strings.Join(unsupported, ", "))
 
@@ -356,28 +409,36 @@ func (c *config) ShouldIgnoreArrayOrder(path string) bool {
 	return false
 }
 
-// IsFieldIgnored checks if a field at the given path should be ignored.
-// Fields can be matched by exact path (e.g., "$.user.id") or by field name only (e.g., "id").
-// When matching by field name, all fields with that name at any depth are ignored.
-func (c *config) IsFieldIgnored(path string) bool {
+// isExactPathIgnored reports whether path matches an explicit IgnoreFields entry.
+func (c *config) isExactPathIgnored(path string) bool {
+	return slices.Contains(c.IgnoredFields, path)
+}
+
+// isObjectFieldIgnored checks if an object field with the given path and exact
+// key should be ignored, handling keys that contain dots (e.g. Kubernetes labels).
+func (c *config) isObjectFieldIgnored(path, key string) bool {
 	if len(c.IgnoredFields) == 0 {
 		return false
 	}
 
-	parts := strings.Split(path, ".")
-
-	lastPart := ""
-	if len(parts) > 0 {
-		lastPart = parts[len(parts)-1]
-	}
-
 	for _, f := range c.IgnoredFields {
-		if f == path || f == lastPart {
+		if f == path || (key != "" && f == key) {
 			return true
 		}
 	}
 
 	return false
+}
+
+func (c *config) matcherOptions() matcherCompileOptions {
+	openDelim, closeDelim := resolveDelimiters(c.OpenDelim, c.CloseDelim)
+
+	return matcherCompileOptions{
+		scoped:     c.Matchers,
+		openDelim:  openDelim,
+		closeDelim: closeDelim,
+		disabled:   c.DisableMatchers,
+	}
 }
 
 // validateOptions returns the names of options that are not supported by the given assertion type.
@@ -410,18 +471,35 @@ func (c *config) isAttributeIgnored(path, attr string) bool {
 		}
 	}
 
-	pathAttr := path + "@" + attr
+	if slices.Contains(c.IgnoredAttributePaths, path+"@"+attr) {
+		return true
+	}
 
-	return slices.Contains(c.IgnoredAttributePaths, pathAttr)
+	unindexed := stripHTMLPathIndices(path)
+	if unindexed != path && slices.Contains(c.IgnoredAttributePaths, unindexed+"@"+attr) {
+		return true
+	}
+
+	return false
 }
 
-func (c *config) isHTMLFieldIgnored(path, tag string) bool {
-	for _, field := range c.IgnoredFields {
-		if field == path {
+func (c *config) isElementPathIgnored(path string) bool {
+	return slices.Contains(c.IgnoredElementPaths, path)
+}
+
+func (c *config) shouldIgnoreChildOrder(path string) bool {
+	if c.IgnoreArrayOrder {
+		return true
+	}
+
+	unindexed := stripHTMLPathIndices(path)
+
+	for _, p := range c.IgnoreArrayOrderPaths {
+		if p == path || strings.HasPrefix(path, p+" > ") {
 			return true
 		}
 
-		if tag != "" && strings.EqualFold(field, tag) {
+		if unindexed != path && (p == unindexed || strings.HasPrefix(unindexed, p+" > ")) {
 			return true
 		}
 	}
@@ -429,21 +507,29 @@ func (c *config) isHTMLFieldIgnored(path, tag string) bool {
 	return false
 }
 
-func (c *config) shouldIgnoreChildOrder(path string) bool {
-	return c.ShouldIgnoreArrayOrder(path)
+// stripHTMLPathIndices removes sibling index suffixes (such as "[1]") from an
+// HTML path so unindexed patterns match repeated sibling subtrees while
+// indexed patterns remain exact.
+func stripHTMLPathIndices(path string) string {
+	if !strings.ContainsRune(path, '[') {
+		return path
+	}
+
+	parts := strings.Split(path, " > ")
+	for i, part := range parts {
+		if before, _, found := strings.Cut(part, "["); found {
+			parts[i] = before
+		}
+	}
+
+	return strings.Join(parts, " > ")
 }
 
 // shouldUpdate checks if expected files should be updated.
-// Checks for -update flag or TESTASTIC_UPDATE environment variable.
+// Checks for TESTASTIC_UPDATE environment variable or a registered -update flag.
 func shouldUpdate() bool {
 	if env := os.Getenv("TESTASTIC_UPDATE"); env != "" {
 		return strings.ToLower(env) == "true" || env == "1"
-	}
-
-	for _, arg := range os.Args[1:] {
-		if arg == "-update" || arg == "--update" {
-			return true
-		}
 	}
 
 	if f := flag.Lookup("update"); f != nil {

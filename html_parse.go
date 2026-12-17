@@ -40,15 +40,21 @@ const htmlDocumentTag = "#document"
 
 type htmlMatcherPreparer struct{}
 
-func (htmlMatcherPreparer) prepare(source string) (preparedMatcherSource, error) {
+func (htmlMatcherPreparer) prepare(source string, opts matcherCompileOptions) (preparedMatcherSource, error) {
 	values, err := parseHTMLValues(source)
 	if err != nil {
 		return preparedMatcherSource{}, fmt.Errorf("parse HTML literals: %w", err)
 	}
 
+	openDelim, closeDelim := opts.delimiters()
+
 	return preparedMatcherSource{
-		source:           source,
-		sites:            matcherSourceSites(source, matcherSourceRules{}, rawMatcherPlaceholder),
+		source: source,
+		sites: matcherSourceSites(
+			source,
+			matcherSourceRules{openDelim: openDelim, closeDelim: closeDelim},
+			rawMatcherPlaceholder,
+		),
 		placeholder:      htmlMatcherPlaceholderPrefix,
 		collides:         func(candidate string) bool { return containsHTMLValue(values, candidate) },
 		embedded:         true,
@@ -57,13 +63,13 @@ func (htmlMatcherPreparer) prepare(source string) (preparedMatcherSource, error)
 }
 
 // parseExpectedHTMLFile reads and parses an expected HTML file, replacing template expressions with matchers.
-func parseExpectedHTMLFile(path string, scoped map[string]MatcherFactory) (*expectedHTML, error) {
+func parseExpectedHTMLFile(path string, opts matcherCompileOptions) (*expectedHTML, error) {
 	content, err := os.ReadFile(path) //nolint:gosec // Path is controlled by test code.
 	if err != nil {
 		return nil, fmt.Errorf("failed to read expected HTML file: %w", err)
 	}
 
-	expected, err := parseExpectedHTMLString(string(content), scoped)
+	expected, err := parseExpectedHTMLString(string(content), opts)
 	if err != nil {
 		_, isCompileError := errors.AsType[*matcherCompileError](err)
 		if !isCompileError {
@@ -72,7 +78,7 @@ func parseExpectedHTMLFile(path string, scoped map[string]MatcherFactory) (*expe
 
 		if errors.Is(err, errUnknownMatcher) {
 			return nil, fmt.Errorf(
-				"failed to parse expected HTML file %s: %w, register custom matchers with WithMatcher or RegisterMatcher",
+				"failed to parse expected HTML file %s: %w, register custom matchers with WithMatcher",
 				path,
 				err,
 			)
@@ -84,8 +90,8 @@ func parseExpectedHTMLFile(path string, scoped map[string]MatcherFactory) (*expe
 	return expected, nil
 }
 
-func parseExpectedHTMLString(content string, scoped map[string]MatcherFactory) (*expectedHTML, error) {
-	program, err := compileMatcherProgram(content, htmlMatcherPreparer{}, scoped)
+func parseExpectedHTMLString(content string, opts matcherCompileOptions) (*expectedHTML, error) {
+	program, err := compileMatcherProgram(content, htmlMatcherPreparer{}, opts)
 	if err != nil {
 		_, isCompileError := errors.AsType[*matcherCompileError](err)
 		if !isCompileError {

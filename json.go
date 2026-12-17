@@ -41,7 +41,7 @@ func AssertJSON(tb testing.TB, expectedFile string, actual any, opts ...Document
 		return
 	}
 
-	expected, err := parseExpectedJSONFile(expectedFile, cfg.Matchers)
+	expected, err := parseExpectedJSONFile(expectedFile, cfg.matcherOptions())
 	if err != nil {
 		tb.Fatalf("testastic: %v", err)
 
@@ -103,7 +103,7 @@ func handleJSONDiffs(
 	}
 
 	if cfg.Update {
-		updateErr := updateExpectedFile(path, actualBytes, expected)
+		updateErr := updateExpectedFile(path, actualBytes, expected, cfg)
 		if updateErr != nil {
 			tb.Fatalf("testastic: failed to update expected file: %v", updateErr)
 		}

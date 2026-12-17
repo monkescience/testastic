@@ -66,112 +66,21 @@ func (countingMatcher) String() string {
 	return "{{track}}"
 }
 
-func TestRegisterMatcher(t *testing.T) {
+func TestWithMatcher(t *testing.T) {
 	t.Parallel()
 
 	t.Run("custom matcher works through public API", func(t *testing.T) {
 		t.Parallel()
 
-		// given: a custom matcher registered in the global registry
-		testastic.RegisterMatcher("customTest", func(args string) (testastic.Matcher, error) {
+		// given: a custom matcher provided via WithMatcher
+		opt := testastic.WithMatcher("customTest", func(args string) (testastic.Matcher, error) {
 			return localStringMatcher{name: "customTest", prefix: ""}, nil
 		})
 
 		// when: asserting JSON with the custom matcher
 		// then: the custom matcher is used and matches the string value
-		testastic.AssertJSON(t, "testdata/json/custom_matcher.json", `{"value": "test"}`)
+		testastic.AssertJSON(t, "testdata/json/custom_matcher.json", `{"value": "test"}`, opt)
 	})
-
-	t.Run("duplicate registration overwrites previous factory", func(t *testing.T) {
-		t.Parallel()
-		// given: a valid matcher name registered twice with different factories
-		expectedFile := filepath.Join(t.TempDir(), "expected.json")
-		err := os.WriteFile(expectedFile, []byte(`{"value": "{{dupGlobalMatcher}}"}`), 0o600)
-		testastic.RequireNoError(t, err)
-
-		testastic.RegisterMatcher("dupGlobalMatcher", func(string) (testastic.Matcher, error) {
-			return localStringMatcher{name: "dupGlobalMatcher", prefix: "old-"}, nil
-		})
-		testastic.RegisterMatcher("dupGlobalMatcher", func(string) (testastic.Matcher, error) {
-			return localStringMatcher{name: "dupGlobalMatcher", prefix: "new-"}, nil
-		})
-
-		passT := &mockT{}
-		failT := &mockT{}
-
-		// when: asserting against values matching the second and first factories
-		testastic.AssertJSON(passT, expectedFile, `{"value": "new-123"}`)
-		testastic.AssertJSON(failT, expectedFile, `{"value": "old-123"}`)
-
-		// then: the latest registration wins
-		testastic.False(t, passT.failed)
-		testastic.True(t, failT.failed)
-	})
-
-	invalidCases := []struct {
-		name        string
-		matcherName string
-		factory     testastic.MatcherFactory
-	}{
-		{
-			name:        "empty name",
-			matcherName: "",
-			factory:     func(string) (testastic.Matcher, error) { return localStringMatcher{name: "x"}, nil },
-		},
-		{
-			name:        "name with space",
-			matcherName: "min len",
-			factory:     func(string) (testastic.Matcher, error) { return localStringMatcher{name: "x"}, nil },
-		},
-		{
-			name:        "name with closing braces",
-			matcherName: "bad}}name",
-			factory:     func(string) (testastic.Matcher, error) { return localStringMatcher{name: "x"}, nil },
-		},
-		{
-			name:        "name starting with digit",
-			matcherName: "1matcher",
-			factory:     func(string) (testastic.Matcher, error) { return localStringMatcher{name: "x"}, nil },
-		},
-		{
-			name:        "nil factory",
-			matcherName: "validNameNilFactory",
-			factory:     nil,
-		},
-		{
-			name:        "built-in anyString",
-			matcherName: "anyString",
-			factory:     func(string) (testastic.Matcher, error) { return localStringMatcher{name: "anyString"}, nil },
-		},
-		{
-			name:        "built-in regex",
-			matcherName: "regex",
-			factory:     func(string) (testastic.Matcher, error) { return localStringMatcher{name: "regex"}, nil },
-		},
-		{
-			name:        "built-in oneOf",
-			matcherName: "oneOf",
-			factory:     func(string) (testastic.Matcher, error) { return localStringMatcher{name: "oneOf"}, nil },
-		},
-	}
-
-	for _, tc := range invalidCases {
-		t.Run("panics on "+tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			// given: an invalid matcher registration input
-
-			// when: calling RegisterMatcher
-			// then: it panics
-			testastic.Panics(t, func() {
-				testastic.RegisterMatcher(tc.matcherName, tc.factory)
-			})
-		})
-	}
-}
-
-func TestWithMatcher(t *testing.T) {
-	t.Parallel()
 
 	t.Run("works across JSON, YAML, HTML, and File assertions", func(t *testing.T) {
 		t.Parallel()
@@ -193,7 +102,7 @@ func TestWithMatcher(t *testing.T) {
 		})
 
 		// when: asserting matching values with WithMatcher on all four formats
-		// then: every assertion passes and does not leak into the global registry
+		// then: every assertion passes and does not leak to subsequent calls
 		testastic.AssertJSON(t, jsonPath, `{"id": "ORD-123"}`, opt)
 		testastic.AssertYAML(t, yamlPath, "id: ORD-123\n", opt)
 		testastic.AssertHTML(t, htmlPath, "<p>ORD-123</p>", opt)
@@ -237,33 +146,6 @@ func TestWithMatcher(t *testing.T) {
 			testastic.Contains(t, content, "{{scopedUpd}}")
 			testastic.Contains(t, content, "new")
 		}
-	})
-
-	t.Run("overrides global matcher for one call only", func(t *testing.T) {
-		t.Parallel()
-
-		// given: a global matcher and an expected file referencing it
-		testastic.RegisterMatcher("scopedOverridesGlobal", func(string) (testastic.Matcher, error) {
-			return localStringMatcher{name: "scopedOverridesGlobal", prefix: "GLOBAL-"}, nil
-		})
-
-		path := filepath.Join(t.TempDir(), "expected.json")
-		testastic.RequireNoError(t, os.WriteFile(path, []byte(`{"v": "{{scopedOverridesGlobal}}"}`), 0o600))
-
-		// when: overriding the matcher with WithMatcher on one call and calling again without it
-		testastic.AssertJSON(t, path, `{"v": "LOCAL-1"}`,
-			testastic.WithMatcher("scopedOverridesGlobal", func(string) (testastic.Matcher, error) {
-				return localStringMatcher{name: "scopedOverridesGlobal", prefix: "LOCAL-"}, nil
-			}),
-		)
-
-		testastic.AssertJSON(t, path, `{"v": "GLOBAL-1"}`)
-
-		mt := &mockT{}
-		testastic.AssertJSON(mt, path, `{"v": "LOCAL-1"}`)
-
-		// then: the override applied only to the scoped call
-		testastic.True(t, mt.failed)
 	})
 
 	t.Run("accumulates distinct names and applies last-wins for duplicate names", func(t *testing.T) {
@@ -433,7 +315,7 @@ func TestWithMatcher(t *testing.T) {
 		testastic.Contains(t, mtOneOf.message, "invalid oneOf syntax")
 	})
 
-	t.Run("HTML unknown matcher error mentions WithMatcher and RegisterMatcher", func(t *testing.T) {
+	t.Run("HTML unknown matcher error mentions WithMatcher", func(t *testing.T) {
 		t.Parallel()
 
 		// given: an expected HTML file with an unregistered custom matcher
@@ -445,10 +327,9 @@ func TestWithMatcher(t *testing.T) {
 		// when: asserting HTML
 		testastic.AssertHTML(mt, path, "<p>hello</p>")
 
-		// then: the fatal error mentions both WithMatcher and RegisterMatcher
+		// then: the fatal error mentions WithMatcher
 		testastic.True(t, mt.fatal)
 		testastic.Contains(t, mt.message, "WithMatcher")
-		testastic.Contains(t, mt.message, "RegisterMatcher")
 	})
 
 	t.Run("accepts nil-slice custom matcher returned by factory", func(t *testing.T) {
@@ -495,5 +376,291 @@ func TestWithMatcher(t *testing.T) {
 		// then: the assertion fails on <span> without evaluating the ignored attribute's custom matcher
 		testastic.RequireTrue(t, mt.failed)
 		testastic.Equal(t, int32(0), calls.Load())
+	})
+}
+
+type proseDescriptionMatcher struct {
+	prefix string
+}
+
+func (m proseDescriptionMatcher) Match(actual any) bool {
+	s, ok := actual.(string)
+
+	return ok && strings.HasPrefix(s, m.prefix)
+}
+
+func (m proseDescriptionMatcher) String() string {
+	return "a string starting with " + m.prefix
+}
+
+func TestMatcherEdgeCasesAndEmbeddedSupport(t *testing.T) {
+	t.Parallel()
+
+	t.Run("custom matcher prose String is shown in diff while Update preserves template expression", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected files using a custom matcher whose String() is human prose
+		dir := t.TempDir()
+		jsonPath := filepath.Join(dir, "prose.json")
+		yamlPath := filepath.Join(dir, "prose.yaml")
+		htmlPath := filepath.Join(dir, "prose.html")
+		filePath := filepath.Join(dir, "prose.txt")
+
+		testastic.RequireNoError(t, os.WriteFile(jsonPath, []byte(`{"id": "{{proseID}}", "status": "old"}`), 0o600))
+		testastic.RequireNoError(t, os.WriteFile(yamlPath, []byte("id: {{proseID}}\nstatus: old\n"), 0o600))
+		testastic.RequireNoError(t, os.WriteFile(htmlPath, []byte(`<div><span>{{proseID}}</span><p>old</p></div>`), 0o600))
+		testastic.RequireNoError(t, os.WriteFile(filePath, []byte("id={{proseID}}\nstatus=old\n"), 0o600))
+
+		opt := testastic.WithMatcher("proseID", func(string) (testastic.Matcher, error) {
+			return proseDescriptionMatcher{prefix: "ORD-"}, nil
+		})
+
+		// when: asserting a non-matching value in JSON
+		mtFail := &mockT{}
+		testastic.AssertJSON(mtFail, jsonPath, `{"id": "BAD-1", "status": "old"}`, opt)
+
+		// then: the failure diff displays the matcher's prose description
+		testastic.True(t, mtFail.failed)
+		testastic.Contains(t, mtFail.message, "a string starting with ORD-")
+
+		// when: updating each format with a valid matcher value and changed literal field
+		testastic.AssertJSON(t, jsonPath, `{"id": "ORD-9", "status": "new"}`, opt, testastic.Update())
+		testastic.AssertYAML(t, yamlPath, "id: ORD-9\nstatus: new\n", opt, testastic.Update())
+		testastic.AssertHTML(t, htmlPath, `<div><span>ORD-9</span><p>new</p></div>`, opt, testastic.Update())
+		testastic.AssertFile(t, filePath, "id=ORD-9\nstatus=new\n", opt, testastic.Update())
+
+		// then: updated files preserve {{proseID}} rather than writing the prose description
+		for _, path := range []string{jsonPath, yamlPath, htmlPath, filePath} {
+			content, err := os.ReadFile(path)
+			testastic.RequireNoError(t, err)
+			testastic.Contains(t, string(content), "{{proseID}}")
+			testastic.NotContains(t, string(content), "a string starting with ORD-")
+		}
+	})
+
+	t.Run("embedded matchers work inside JSON and YAML string values", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected JSON and YAML files with matchers embedded inside strings
+		dir := t.TempDir()
+		jsonPath := filepath.Join(dir, "embedded.json")
+		yamlPath := filepath.Join(dir, "embedded.yaml")
+
+		testastic.RequireNoError(t, os.WriteFile(jsonPath,
+			[]byte(`{"url": "https://example.com/users/{{anyUUID}}", "tag": "v{{anyInt}}-{{anyString}}"}`), 0o600))
+		testastic.RequireNoError(t, os.WriteFile(yamlPath,
+			[]byte("url: \"https://example.com/users/{{anyUUID}}\"\ntag: \"v{{anyInt}}-{{anyString}}\"\n"), 0o600))
+
+		uuid := "550e8400-e29b-41d4-a716-446655440000"
+
+		// when: asserting matching and non-matching values
+		testastic.AssertJSON(t, jsonPath,
+			`{"url": "https://example.com/users/`+uuid+`", "tag": "v2-beta"}`)
+		testastic.AssertYAML(t, yamlPath,
+			"url: \"https://example.com/users/"+uuid+"\"\ntag: \"v2-beta\"\n")
+
+		mtJSON := &mockT{}
+		testastic.AssertJSON(mtJSON, jsonPath,
+			`{"url": "https://example.com/users/not-a-uuid", "tag": "v2-beta"}`)
+
+		mtYAML := &mockT{}
+		testastic.AssertYAML(mtYAML, yamlPath,
+			"url: \"https://example.com/users/not-a-uuid\"\ntag: \"v2-beta\"\n")
+
+		// then: failures show the original matcher expression without leaking internal placeholders
+		testastic.True(t, mtJSON.failed)
+		testastic.NotContains(t, mtJSON.message, "__TESTASTIC_")
+		testastic.Contains(t, mtJSON.message, "{{anyUUID}}")
+
+		testastic.True(t, mtYAML.failed)
+		testastic.NotContains(t, mtYAML.message, "__TESTASTIC_")
+		testastic.Contains(t, mtYAML.message, "{{anyUUID}}")
+	})
+
+	t.Run("rejects trailing invalid tokens in regex and oneOf matchers", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			name    string
+			content string
+			wantErr string
+		}{
+			{
+				name:    "regex backtick trailing junk",
+				content: `{"v": "{{regex ` + "`foo`" + ` junk}}"}`,
+				wantErr: "invalid regex syntax",
+			},
+			{
+				name:    "regex quoted trailing junk",
+				content: `{"v": "{{regex \"foo\" junk}}"}`,
+				wantErr: "invalid regex syntax",
+			},
+			{
+				name:    "oneOf trailing unquoted token",
+				content: `{"v": "{{oneOf \"active\" pending}}"}`,
+				wantErr: "invalid oneOf syntax",
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				// given: an expected JSON file with trailing tokens after a valid matcher argument
+				path := filepath.Join(t.TempDir(), "bad.json")
+				testastic.RequireNoError(t, os.WriteFile(path, []byte(tc.content), 0o600))
+
+				mt := &mockT{}
+
+				// when: asserting against the malformed expected file
+				testastic.AssertJSON(mt, path, `{"v": "foo"}`)
+
+				// then: it fails fatally with a matcher syntax error
+				testastic.True(t, mt.fatal)
+				testastic.Contains(t, mt.message, tc.wantErr)
+			})
+		}
+	})
+
+	t.Run("embedded anyFloat accepts scientific notation and rejects trailing dot", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a text file embedding anyFloat
+		path := filepath.Join(t.TempDir(), "float.txt")
+		testastic.RequireNoError(t, os.WriteFile(path, []byte("val={{anyFloat}}\n"), 0o600))
+
+		mtBad := &mockT{}
+
+		// when: matching scientific notation vs a trailing dot
+		testastic.AssertFile(t, path, "val=1.5e-3\n")
+		testastic.AssertFile(mtBad, path, "val=123.\n")
+
+		// then: scientific notation passes and trailing dot fails
+		testastic.True(t, mtBad.failed)
+	})
+
+	t.Run("YAML update preserves brace-quantifier regex and fails on invalid actual YAML", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an expected YAML file with a double-quoted regex containing a brace quantifier
+		dir := t.TempDir()
+		yamlPath := filepath.Join(dir, "regex.yaml")
+		testastic.RequireNoError(t, os.WriteFile(yamlPath,
+			[]byte("code: {{regex \"^\\d{2,4}$\"}}\nstatus: old\n"), 0o600))
+
+		// when: updating with a changed status field
+		testastic.AssertYAML(t, yamlPath, "code: \"123\"\nstatus: new\n", testastic.Update())
+
+		// then: the updated YAML unquotes the brace-quantifier regex cleanly and passes re-assertion
+		content, err := os.ReadFile(yamlPath)
+		testastic.RequireNoError(t, err)
+		testastic.Contains(t, string(content), `code: {{regex "^\d{2,4}$"}}`)
+		testastic.AssertYAML(t, yamlPath, "code: \"4567\"\nstatus: new\n")
+
+		// when: creating a missing expected YAML file from invalid YAML
+		missingPath := filepath.Join(dir, "invalid.yaml")
+		mtInvalid := &mockT{}
+		testastic.AssertYAML(mtInvalid, missingPath, "a: [1, 2\n", testastic.Update())
+
+		// then: it fails fatally without writing a corrupt file
+		testastic.True(t, mtInvalid.fatal)
+
+		_, statErr := os.Stat(missingPath)
+		testastic.True(t, os.IsNotExist(statErr))
+	})
+
+	t.Run("JSON and double-quoted YAML updates round-trip escaped matchers without double escaping", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected JSON and YAML files containing JSON-escaped oneOf, regex, and embedded matchers
+		dir := t.TempDir()
+		jsonPath := filepath.Join(dir, "escaped.json")
+		yamlPath := filepath.Join(dir, "escaped.yaml")
+
+		expectedJSON := `{
+  "status": "{{oneOf \"active\" \"pending\"}}",
+  "code": "{{regex \"^\\\\d{3}$\"}}",
+  "email": "{{regex ` + "`^[a-z]+@example\\.com$`" + `}}",
+  "msg": "state={{oneOf \"active\" \"pending\"}}",
+  "label": "old"
+}`
+		expectedYAML := "msg: \"state={{oneOf \\\"active\\\" \\\"pending\\\"}}\"\nlabel: old\n"
+
+		testastic.RequireNoError(t, os.WriteFile(jsonPath, []byte(expectedJSON), 0o600))
+		testastic.RequireNoError(t, os.WriteFile(yamlPath, []byte(expectedYAML), 0o600))
+
+		actualJSON := `{"status":"active","code":"123","email":"a@example.com","msg":"state=pending","label":"new"}`
+		actualYAML := "msg: \"state=pending\"\nlabel: new\n"
+
+		// when: updating both files and then re-asserting against different matching values
+		testastic.AssertJSON(t, jsonPath, actualJSON, testastic.Update())
+		testastic.AssertYAML(t, yamlPath, actualYAML, testastic.Update())
+
+		// then: re-assertion passes cleanly without syntax errors or double escaping
+		testastic.AssertJSON(t, jsonPath,
+			`{"status":"pending","code":"456","email":"bob@example.com","msg":"state=active","label":"new"}`)
+		testastic.AssertYAML(t, yamlPath, "msg: \"state=active\"\nlabel: new\n")
+	})
+
+	t.Run("JSON object key with embedded matcher fails instead of leaking placeholder", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an expected JSON file with an embedded matcher inside an object key
+		path := filepath.Join(t.TempDir(), "key.json")
+		testastic.RequireNoError(t, os.WriteFile(path, []byte(`{"user-{{anyInt}}": "alice"}`), 0o600))
+
+		mt := &mockT{}
+
+		// when: asserting JSON against the file
+		testastic.AssertJSON(mt, path, `{"user-1": "alice"}`)
+
+		// then: it fails fatally as invalid JSON rather than comparing against a placeholder key
+		testastic.True(t, mt.fatal)
+		testastic.NotContains(t, mt.message, "__TESTASTIC_")
+	})
+
+	t.Run("YAML lexer handles block-scalar regexes, apostrophe keys, and multiline quotes", func(t *testing.T) {
+		t.Parallel()
+
+		// given: YAML with a block scalar regex after literal quotes, an apostrophe key, and a multiline double-quoted value
+		dir := t.TempDir()
+		blockPath := filepath.Join(dir, "block.yaml")
+		quotedPath := filepath.Join(dir, "quoted.yaml")
+
+		blockExpected := "script: |\n  echo \"{{regex `^\\bfoo\\b$`}}\"\nlabel: old\n"
+		quotedExpected := "user's: \"state={{oneOf \\\"active\\\" \\\"pending\\\"}}\"\n" +
+			"msg: \"hello\n  {{oneOf \\\"active\\\" \\\"pending\\\"}}\"\nlabel: old\n"
+
+		testastic.RequireNoError(t, os.WriteFile(blockPath, []byte(blockExpected), 0o600))
+		testastic.RequireNoError(t, os.WriteFile(quotedPath, []byte(quotedExpected), 0o600))
+
+		// when: asserting and updating both YAML files
+		testastic.AssertYAML(t, blockPath, "script: |\n  echo \"foo\"\nlabel: old\n")
+		testastic.AssertYAML(t, blockPath, "script: |\n  echo \"foo\"\nlabel: new\n", testastic.Update())
+
+		testastic.AssertYAML(t, quotedPath,
+			"user's: \"state=active\"\nmsg: \"hello pending\"\nlabel: new\n", testastic.Update())
+
+		// then: block scalar regex escapes stay intact and updated double-quoted YAML matchers re-assert cleanly
+		testastic.AssertYAML(t, blockPath, "script: |\n  echo \"foo\"\nlabel: new\n")
+		testastic.AssertYAML(t, quotedPath, "user's: \"state=pending\"\nmsg: \"hello active\"\nlabel: new\n")
+	})
+
+	t.Run("YAML mapping key with matcher fails fatally instead of leaking placeholder", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an expected YAML file with a matcher inside a mapping key
+		path := filepath.Join(t.TempDir(), "key.yaml")
+		testastic.RequireNoError(t, os.WriteFile(path, []byte("user-{{anyInt}}: alice\n"), 0o600))
+
+		mt := &mockT{}
+
+		// when: asserting YAML against the file
+		testastic.AssertYAML(mt, path, "user-1: alice\n")
+
+		// then: it fails fatally with a clear error and no leaked placeholder
+		testastic.True(t, mt.fatal)
+		testastic.Contains(t, mt.message, "matchers are not supported in map keys")
+		testastic.NotContains(t, mt.message, "__TESTASTIC_")
 	})
 }

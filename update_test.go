@@ -121,7 +121,7 @@ func TestUpdateExpectedFile(t *testing.T) {
 		expected := &expectedJSON{}
 
 		// when: updating expected file
-		err := updateExpectedFile(path, data, expected)
+		err := updateExpectedFile(path, data, expected, &config{})
 		// then: the integer is written exactly as supplied
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -136,20 +136,46 @@ func TestUpdateExpectedFile(t *testing.T) {
 			t.Errorf("expected large integer to be preserved, got:\n%s", content)
 		}
 	})
+
+	t.Run("updateExpectedYAMLFile returns error on invalid actual YAML", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an existing expected YAML file and malformed actual YAML
+		path := filepath.Join(t.TempDir(), "expected.yaml")
+		original := "name: Alice\n"
+		RequireNoError(t, os.WriteFile(path, []byte(original), 0o600))
+
+		expected, parseErr := parseExpectedYAMLString(original, matcherCompileOptions{})
+		RequireNoError(t, parseErr)
+
+		// when: calling updateExpectedYAMLFile with invalid YAML
+		err := updateExpectedYAMLFile(path, []byte("name: [unclosed\n"), expected, &config{})
+
+		// then: an error is returned and the existing file is unchanged
+		Error(t, err)
+
+		content, readErr := os.ReadFile(path)
+		RequireNoError(t, readErr)
+		Equal(t, original, string(content))
+	})
 }
 
-func TestGenerateUpdatedJSON(t *testing.T) {
+func TestRestoreTreeMatchers(t *testing.T) {
 	t.Parallel()
 
 	t.Run("no matchers", func(t *testing.T) {
 		t.Parallel()
 
-		// given: data with no matcher positions
-		data := map[string]any{"name": "Alice"}
+		// given: expected and actual data with no matchers
+		expected := map[string]any{"name": "Bob"}
+		actual := map[string]any{"name": "Alice"}
 
-		// when: generating updated JSON
-		result, err := generateUpdatedJSON(data, nil)
-		// then: produces pretty JSON with trailing newline
+		// when: restoring matchers and marshaling JSON
+		merged := restoreTreeMatchers(expected, actual, "$", &config{})
+		raw, err := marshalJSONPretty(merged)
+		result := string(raw)
+
+		// then: produces pretty JSON with trailing newline and actual value
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -158,47 +184,30 @@ func TestGenerateUpdatedJSON(t *testing.T) {
 			t.Error("expected trailing newline")
 		}
 
-		if !strings.Contains(result, `"name"`) {
-			t.Error("expected name field in output")
+		if !strings.Contains(result, `"Alice"`) {
+			t.Error("expected actual name field in output")
 		}
 	})
 
-	t.Run("with matcher positions", func(t *testing.T) {
+	t.Run("preserves matcher at exact path", func(t *testing.T) {
 		t.Parallel()
 
-		// given: data with a matcher position to preserve
-		data := map[string]any{"id": "abc-123", "name": "Alice"}
-		matchers := map[string]string{
-			"$.id": "{{anyString}}",
+		// given: expected data with a matcher at $.user.id and literal at $.company.id
+		expected := map[string]any{
+			"user":    map[string]any{"id": templateMatcher{Matcher: anyString(), original: "{{anyString}}"}, "name": "Old"},
+			"company": map[string]any{"id": "comp-old", "name": "Acme"},
 		}
-
-		// when: generating updated JSON
-		result, err := generateUpdatedJSON(data, matchers)
-		// then: matcher is preserved in output
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-
-		if !strings.Contains(result, "{{anyString}}") {
-			t.Error("expected matcher to be preserved in output")
-		}
-	})
-
-	t.Run("preserves only targeted path with duplicate keys", func(t *testing.T) {
-		t.Parallel()
-
-		// given: data with duplicate key names at different nesting levels
-		data := map[string]any{
+		actual := map[string]any{
 			"user":    map[string]any{"id": "user-1", "name": "Alice"},
 			"company": map[string]any{"id": "comp-1", "name": "Acme"},
 		}
-		matchers := map[string]string{
-			"$.user.id": "{{anyString}}",
-		}
 
-		// when: generating updated JSON
-		result, err := generateUpdatedJSON(data, matchers)
-		// then: only user.id has the matcher, company.id is unchanged
+		// when: restoring matchers and marshaling JSON
+		merged := restoreTreeMatchers(expected, actual, "$", &config{})
+		raw, err := marshalJSONPretty(merged)
+		result := string(raw)
+
+		// then: only user.id keeps the matcher while company.id gets the actual value
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -208,25 +217,27 @@ func TestGenerateUpdatedJSON(t *testing.T) {
 		}
 
 		if !strings.Contains(result, `"comp-1"`) {
-			t.Errorf("expected company.id to be preserved, got:\n%s", result)
+			t.Errorf("expected company.id to be updated, got:\n%s", result)
 		}
 	})
 
-	t.Run("empty matcher positions", func(t *testing.T) {
+	t.Run("does not escape HTML characters in JSON output", func(t *testing.T) {
 		t.Parallel()
 
-		// given: empty matcher map
-		data := map[string]any{"name": "Alice"}
+		// given: actual JSON containing angle brackets and ampersands
+		actual := map[string]any{"url": "https://example.com?a=1&b=2", "tag": "<b>hi</b>"}
 
-		// when: generating updated JSON
-		result, err := generateUpdatedJSON(data, map[string]string{})
-		// then: produces normal JSON
+		// when: marshaling pretty JSON
+		raw, err := marshalJSONPretty(actual)
+		result := string(raw)
+
+		// then: characters are preserved verbatim without unicode escaping
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 
-		if !strings.Contains(result, `"Alice"`) {
-			t.Error("expected Alice in output")
+		if !strings.Contains(result, "https://example.com?a=1&b=2") || !strings.Contains(result, "<b>hi</b>") {
+			t.Errorf("expected unescaped HTML characters, got:\n%s", result)
 		}
 	})
 }

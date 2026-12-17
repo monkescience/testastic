@@ -1,6 +1,7 @@
 package testastic
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -9,13 +10,14 @@ import (
 
 // File permission constants for test data files.
 const (
-	dirPerm  = 0o755
-	filePerm = 0o644
+	dirPerm  = 0o750
+	filePerm = 0o600
 )
 
 // updateExpectedFile updates the expected file with the actual value.
-// It preserves template matchers from the original file.
-func updateExpectedFile(path string, actual []byte, expected *expectedJSON) error {
+// It preserves template matchers from the original file, honoring array-order
+// options when configured.
+func updateExpectedFile(path string, actual []byte, expected *expectedJSON, cfg *config) error {
 	var actualData any
 
 	err := decodeJSON(actual, &actualData)
@@ -23,14 +25,23 @@ func updateExpectedFile(path string, actual []byte, expected *expectedJSON) erro
 		return fmt.Errorf("failed to parse actual JSON for update: %w", err)
 	}
 
-	matcherPositions := expected.extractMatcherPositions()
+	if cfg == nil {
+		cfg = &config{}
+	}
 
-	updatedJSON, err := generateUpdatedJSON(actualData, matcherPositions)
+	var expectedData any
+	if expected != nil {
+		expectedData = expected.Data
+	}
+
+	merged := restoreTreeMatchers(expectedData, actualData, "$", cfg)
+
+	updatedJSON, err := marshalJSONPretty(merged)
 	if err != nil {
 		return fmt.Errorf("failed to generate updated JSON: %w", err)
 	}
 
-	return writeFileAtomic(path, []byte(updatedJSON))
+	return writeFileAtomic(path, updatedJSON)
 }
 
 func createExpectedFile(path string, actual []byte) error {
@@ -41,67 +52,103 @@ func createExpectedFile(path string, actual []byte) error {
 		return fmt.Errorf("failed to parse actual JSON: %w", err)
 	}
 
-	prettyJSON, err := json.MarshalIndent(data, "", "  ")
+	prettyJSON, err := marshalJSONPretty(data)
 	if err != nil {
 		return fmt.Errorf("failed to format JSON: %w", err)
 	}
 
-	return writeFileAtomic(path, append(prettyJSON, '\n'))
+	return writeFileAtomic(path, prettyJSON)
 }
 
-// generateUpdatedJSON creates JSON output with matchers preserved at their original positions.
-func generateUpdatedJSON(data any, matcherPositions map[string]string) (string, error) {
-	if len(matcherPositions) == 0 {
-		prettyJSON, err := json.MarshalIndent(data, "", "  ")
-		if err != nil {
-			return "", fmt.Errorf("failed to marshal JSON: %w", err)
-		}
+func marshalJSONPretty(v any) ([]byte, error) {
+	var buf bytes.Buffer
 
-		return string(prettyJSON) + "\n", nil
-	}
+	encoder := json.NewEncoder(&buf)
+	encoder.SetEscapeHTML(false)
+	encoder.SetIndent("", "  ")
 
-	// Restore matcher expressions as string values at their original positions,
-	// then marshal. JSON matchers are quoted strings, so no post-marshal fixup
-	// is needed (unlike the YAML path).
-	merged := restoreJSONMatchers(data, matcherPositions, "$")
-
-	prettyJSON, err := json.MarshalIndent(merged, "", "  ")
+	err := encoder.Encode(v)
 	if err != nil {
-		return "", fmt.Errorf("failed to marshal JSON: %w", err)
+		return nil, fmt.Errorf("failed to marshal JSON: %w", err)
 	}
 
-	return string(prettyJSON) + "\n", nil
+	return buf.Bytes(), nil
 }
 
-// restoreJSONMatchers walks the data tree and inserts matcher expression strings
-// at positions where the expected file had matchers.
-func restoreJSONMatchers(data any, matchers map[string]string, path string) any {
-	if expr, ok := matchers[path]; ok {
-		return expr
+// restoreTreeMatchers walks actual data and restores matcher expressions from
+// the expected tree for both JSON and YAML golden-file updates.
+func restoreTreeMatchers(expected, actual any, path string, cfg *config) any {
+	if matcher, ok := expected.(Matcher); ok {
+		return templateOriginal(matcher)
 	}
 
-	switch v := data.(type) {
+	switch actualValue := actual.(type) {
 	case map[string]any:
-		result := make(map[string]any, len(v))
-		for key, val := range v {
+		expectedMap, _ := expected.(map[string]any)
+		result := make(map[string]any, len(actualValue))
+
+		for key, value := range actualValue {
 			childPath := path + "." + key
-			result[key] = restoreJSONMatchers(val, matchers, childPath)
+			result[key] = restoreTreeMatchers(expectedMap[key], value, childPath, cfg)
 		}
 
 		return result
 
 	case []any:
-		result := make([]any, len(v))
-		for i, val := range v {
-			childPath := fmt.Sprintf("%s[%d]", path, i)
-			result[i] = restoreJSONMatchers(val, matchers, childPath)
+		expectedArray, _ := expected.([]any)
+		if cfg.ShouldIgnoreArrayOrder(path) {
+			return restoreUnorderedTreeMatchers(expectedArray, actualValue, path, cfg)
+		}
+
+		result := make([]any, len(actualValue))
+
+		for index, value := range actualValue {
+			var expectedValue any
+			if index < len(expectedArray) {
+				expectedValue = expectedArray[index]
+			}
+
+			childPath := fmt.Sprintf("%s[%d]", path, index)
+			result[index] = restoreTreeMatchers(expectedValue, value, childPath, cfg)
 		}
 
 		return result
 
 	default:
-		return v
+		return actualValue
 	}
+}
+
+func restoreUnorderedTreeMatchers(expected, actual []any, path string, cfg *config) []any {
+	matches := findUnorderedMatches(expected, actual, func(expectedIndex int, actualValue any) bool {
+		childPath := fmt.Sprintf("%s[%d]", path, expectedIndex)
+
+		return len(compare(expected[expectedIndex], actualValue, childPath, cfg)) == 0
+	})
+
+	result := make([]any, len(actual))
+	copy(result, actual)
+
+	for actualIndex, expectedIndex := range matches.expectedByActual {
+		if expectedIndex < 0 {
+			continue
+		}
+
+		childPath := fmt.Sprintf("%s[%d]", path, expectedIndex)
+		result[actualIndex] = restoreTreeMatchers(expected[expectedIndex], actual[actualIndex], childPath, cfg)
+	}
+
+	for index, expectedIndex := range matches.unmatchedExpected {
+		if index >= len(matches.unusedActual) {
+			break
+		}
+
+		actualIndex := matches.unusedActual[index]
+		childPath := fmt.Sprintf("%s[%d]", path, expectedIndex)
+		result[actualIndex] = restoreTreeMatchers(expected[expectedIndex], actual[actualIndex], childPath, cfg)
+	}
+
+	return result
 }
 
 // writeFileAtomic writes data to path by writing a temp file in the same

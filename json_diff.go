@@ -1,7 +1,6 @@
 package testastic
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 )
@@ -9,18 +8,18 @@ import (
 // formatJSONDiffInline generates a git-style inline diff between expected and actual JSON.
 // Shows the full JSON with - prefix for removed lines and + prefix for added lines.
 func formatJSONDiffInline(diagnostic treeDiagnostic) string {
-	expJSON, err := json.MarshalIndent(diagnostic.expected, "", "  ")
+	expJSON, err := marshalJSONPretty(diagnostic.expected)
 	if err != nil {
 		return fmt.Sprintf("error formatting expected: %v", err)
 	}
 
-	actJSON, err := json.MarshalIndent(diagnostic.actual, "", "  ")
+	actJSON, err := marshalJSONPretty(diagnostic.actual)
 	if err != nil {
 		return fmt.Sprintf("error formatting actual: %v", err)
 	}
 
-	expLines := strings.Split(string(expJSON), "\n")
-	actLines := strings.Split(string(actJSON), "\n")
+	expLines := strings.Split(strings.TrimSuffix(string(expJSON), "\n"), "\n")
+	actLines := strings.Split(strings.TrimSuffix(string(actJSON), "\n"), "\n")
 	diff := computeDiff(expLines, actLines)
 
 	var sb strings.Builder

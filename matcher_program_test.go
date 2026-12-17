@@ -68,7 +68,7 @@ func TestMatcherProgramAdaptersShareCompilation(t *testing.T) {
 			// given: a format-specific source containing both a colliding literal and a matcher
 
 			// when: compiling the matcher program and resolving its placeholder
-			program, err := compileMatcherProgram(test.source, test.preparer, nil)
+			program, err := compileMatcherProgram(test.source, test.preparer, matcherCompileOptions{})
 			if err != nil {
 				t.Fatalf("compile matcher program: %v", err)
 			}
@@ -108,14 +108,17 @@ func TestMatcherProgramEmbeddedVerdict(t *testing.T) {
 
 	// given: an embedded matcher program combining a regex matcher and a strict custom matcher
 	calls := &atomic.Int32{}
-
-	RegisterMatcher("matcherProgramExactCapture", func(arguments string) (Matcher, error) {
-		return matcherProgramExactMatcher{want: arguments, calls: calls}, nil
-	})
+	opts := matcherCompileOptions{
+		scoped: map[string]MatcherFactory{
+			"matcherProgramExactCapture": func(arguments string) (Matcher, error) {
+				return matcherProgramExactMatcher{want: arguments, calls: calls}, nil
+			},
+		},
+	}
 
 	source := "prefix __TESTASTIC_TEXT_MATCHER_0__ {{regex `(foo)`}}{{matcherProgramExactCapture 123}}"
 
-	program, err := compileMatcherProgram(source, fileMatcherPreparer{}, nil)
+	program, err := compileMatcherProgram(source, fileMatcherPreparer{}, opts)
 	if err != nil {
 		t.Fatalf("compile matcher program: %v", err)
 	}
@@ -181,7 +184,7 @@ func TestMatcherProgramDeterministicCaptures(t *testing.T) {
 	t.Parallel()
 
 	// given: an embedded matcher with adjacent anyString and anyInt expressions
-	program, err := compileMatcherProgram("{{anyString}}{{anyInt}}", fileMatcherPreparer{}, nil)
+	program, err := compileMatcherProgram("{{anyString}}{{anyInt}}", fileMatcherPreparer{}, matcherCompileOptions{})
 	if err != nil {
 		t.Fatalf("compile matcher program: %v", err)
 	}
@@ -214,12 +217,15 @@ func TestMatcherProgramEmptyCustomCapture(t *testing.T) {
 
 	// given: an embedded custom matcher that accepts an empty string
 	calls := &atomic.Int32{}
+	opts := matcherCompileOptions{
+		scoped: map[string]MatcherFactory{
+			"matcherProgramEmptyCapture": func(arguments string) (Matcher, error) {
+				return matcherProgramExactMatcher{want: arguments, calls: calls}, nil
+			},
+		},
+	}
 
-	RegisterMatcher("matcherProgramEmptyCapture", func(arguments string) (Matcher, error) {
-		return matcherProgramExactMatcher{want: arguments, calls: calls}, nil
-	})
-
-	program, err := compileMatcherProgram("pre{{matcherProgramEmptyCapture}}post", fileMatcherPreparer{}, nil)
+	program, err := compileMatcherProgram("pre{{matcherProgramEmptyCapture}}post", fileMatcherPreparer{}, opts)
 	if err != nil {
 		t.Fatalf("compile matcher program: %v", err)
 	}
@@ -284,7 +290,7 @@ func TestMatcherProgramBuiltInEmbeddedMatchers(t *testing.T) {
 			source := "pre{{" + test.expression + "}}post"
 
 			// when: compiling and resolving the matcher program
-			program, err := compileMatcherProgram(source, fileMatcherPreparer{}, nil)
+			program, err := compileMatcherProgram(source, fileMatcherPreparer{}, matcherCompileOptions{})
 			if err != nil {
 				t.Fatalf("compile matcher program: %v", err)
 			}
@@ -328,7 +334,7 @@ func TestMatcherProgramCompileErrors(t *testing.T) {
 			// given: a template with a whitespace-only matcher expression
 
 			// when: compiling the matcher program
-			_, err := compileMatcherProgram(test.source, test.preparer, nil)
+			_, err := compileMatcherProgram(test.source, test.preparer, matcherCompileOptions{})
 
 			// then: compilation fails with errEmptyMatcherExpression
 			if !errors.Is(err, errEmptyMatcherExpression) {
@@ -353,7 +359,7 @@ func TestMatcherProgramCompileErrors(t *testing.T) {
 			// given: a text template with an invalid or unknown matcher expression
 
 			// when: compiling the matcher program
-			_, err := compileMatcherProgram(test.source, fileMatcherPreparer{}, nil)
+			_, err := compileMatcherProgram(test.source, fileMatcherPreparer{}, matcherCompileOptions{})
 
 			// then: compilation fails with the expected sentinel error
 			if !errors.Is(err, test.target) {
@@ -367,10 +373,13 @@ func TestMatcherProgramPreservesLegacyFactoryErrors(t *testing.T) {
 	t.Parallel()
 
 	factoryErr := errors.New("matcher program factory failure")
-
-	RegisterMatcher("matcherProgramFactoryFailure", func(string) (Matcher, error) {
-		return nil, factoryErr
-	})
+	opts := matcherCompileOptions{
+		scoped: map[string]MatcherFactory{
+			"matcherProgramFactoryFailure": func(string) (Matcher, error) {
+				return nil, factoryErr
+			},
+		},
+	}
 
 	tests := []struct {
 		name string
@@ -380,7 +389,7 @@ func TestMatcherProgramPreservesLegacyFactoryErrors(t *testing.T) {
 		{
 			name: "JSON",
 			run: func() error {
-				_, err := parseExpectedJSONString(`{"value":"{{matcherProgramFactoryFailure}}"}`, nil)
+				_, err := parseExpectedJSONString(`{"value":"{{matcherProgramFactoryFailure}}"}`, opts)
 
 				return err
 			},
@@ -389,7 +398,7 @@ func TestMatcherProgramPreservesLegacyFactoryErrors(t *testing.T) {
 		{
 			name: "YAML",
 			run: func() error {
-				_, err := parseExpectedYAMLString("value: {{matcherProgramFactoryFailure}}\n", nil)
+				_, err := parseExpectedYAMLString("value: {{matcherProgramFactoryFailure}}\n", opts)
 
 				return err
 			},
@@ -398,7 +407,7 @@ func TestMatcherProgramPreservesLegacyFactoryErrors(t *testing.T) {
 		{
 			name: "text",
 			run: func() error {
-				_, err := parseLine("value: {{matcherProgramFactoryFailure}}", nil)
+				_, err := parseLine("value: {{matcherProgramFactoryFailure}}", opts)
 
 				return err
 			},
@@ -445,7 +454,7 @@ func TestMatcherStringRoundTripsEscapedQuotes(t *testing.T) {
 			t.Fatalf("encode matcher source: %v", err)
 		}
 
-		expected, err := parseExpectedJSONString(string(encoded), nil)
+		expected, err := parseExpectedJSONString(string(encoded), matcherCompileOptions{})
 		if err != nil {
 			t.Fatalf("parse matcher source %s: %v", encoded, err)
 		}
@@ -475,7 +484,7 @@ func TestMatcherProgramMalformedQuotedArguments(t *testing.T) {
 		// given: JSON with an unterminated quoted regex argument
 
 		// when: parsing the expected JSON string
-		_, err := parseExpectedJSONString(`{"value":"{{regex \"unterminated}}"}`, nil)
+		_, err := parseExpectedJSONString(`{"value":"{{regex \"unterminated}}"}`, matcherCompileOptions{})
 
 		// then: parsing fails with errInvalidRegexSyntax
 		if !errors.Is(err, errInvalidRegexSyntax) {
@@ -495,7 +504,7 @@ func TestMatcherProgramMalformedQuotedArguments(t *testing.T) {
 		line := `value: {{regex "unterminated}}`
 
 		// when: parsing the line
-		parsed, err := parseLine(line, nil)
+		parsed, err := parseLine(line, matcherCompileOptions{})
 		// then: it succeeds and keeps the line as an unchanged literal
 		if err != nil {
 			t.Fatalf("parse line: %v", err)
@@ -518,7 +527,7 @@ func TestMatcherProgramMalformedQuotedArguments(t *testing.T) {
 		}
 
 		// when: parsing the expected JSON string
-		expected, err := parseExpectedJSONString(string(source), nil)
+		expected, err := parseExpectedJSONString(string(source), matcherCompileOptions{})
 		// then: the value remains a literal string
 		if err != nil {
 			t.Fatalf("parse expected JSON: %v", err)

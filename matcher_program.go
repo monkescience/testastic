@@ -9,10 +9,65 @@ import (
 	"strings"
 )
 
-var errEmptyMatcherExpression = errors.New("empty matcher expression")
+const (
+	defaultOpenDelim  = "{{"
+	defaultCloseDelim = "}}"
+)
+
+var (
+	errEmptyMatcherExpression = errors.New("empty matcher expression")
+	errMatcherInMapKey        = errors.New("matchers are not supported in map keys")
+)
+
+type matcherCompileOptions struct {
+	scoped     map[string]MatcherFactory
+	openDelim  string
+	closeDelim string
+	disabled   bool
+}
+
+func resolveDelimiters(left, right string) (string, string) {
+	if left == "" {
+		left = defaultOpenDelim
+	}
+
+	if right == "" {
+		right = defaultCloseDelim
+	}
+
+	return left, right
+}
+
+func (o matcherCompileOptions) delimiters() (string, string) {
+	return resolveDelimiters(o.openDelim, o.closeDelim)
+}
+
+// templateMatcher pairs a compiled Matcher with the exact template expression
+// from the expected file so golden-file updates round-trip custom matchers and
+// custom delimiters without relying on Matcher.String.
+type templateMatcher struct {
+	Matcher
+	original string
+}
+
+func templateOriginal(m Matcher) string {
+	if tm, ok := m.(templateMatcher); ok {
+		return tm.original
+	}
+
+	return m.String()
+}
+
+func unwrapMatcher(m Matcher) Matcher {
+	if tm, ok := m.(templateMatcher); ok {
+		return tm.Matcher
+	}
+
+	return m
+}
 
 type matcherSourcePreparer interface {
-	prepare(source string) (preparedMatcherSource, error)
+	prepare(source string, opts matcherCompileOptions) (preparedMatcherSource, error)
 }
 
 type preparedMatcherSource struct {
@@ -38,6 +93,12 @@ type matcherSourceRules struct {
 	includeWholeQuotes          bool
 	unclosedBacktickConsumes    bool
 	unclosedDoubleQuoteConsumes bool
+	openDelim                   string
+	closeDelim                  string
+}
+
+func (r matcherSourceRules) delimiters() (string, string) {
+	return resolveDelimiters(r.openDelim, r.closeDelim)
 }
 
 type compiledMatcherSite struct {
@@ -83,14 +144,21 @@ func (e *matcherCompileError) Unwrap() error {
 func compileMatcherProgram(
 	source string,
 	preparer matcherSourcePreparer,
-	scoped map[string]MatcherFactory,
+	opts matcherCompileOptions,
 ) (matcherProgram, error) {
-	prepared, err := preparer.prepare(source)
+	if opts.disabled {
+		return matcherProgram{
+			original:     source,
+			parserSource: source,
+		}, nil
+	}
+
+	prepared, err := preparer.prepare(source, opts)
 	if err != nil {
 		return matcherProgram{}, err
 	}
 
-	sites, err := compileMatcherSites(prepared, scoped)
+	sites, err := compileMatcherSites(prepared, opts.scoped)
 	if err != nil {
 		return matcherProgram{}, err
 	}
@@ -214,11 +282,13 @@ func matcherSourceSites(
 	rules matcherSourceRules,
 	replacement func(string) string,
 ) []matcherSourceSite {
+	openDelim, closeDelim := rules.delimiters()
+
 	var sites []matcherSourceSite
 
 	cursor := 0
 	for cursor < len(source) {
-		relativeStart := strings.Index(source[cursor:], "{{")
+		relativeStart := strings.Index(source[cursor:], openDelim)
 		if relativeStart < 0 {
 			break
 		}
@@ -227,11 +297,12 @@ func matcherSourceSites(
 
 		directiveEnd := matcherDirectiveEnd(
 			source,
-			directiveStart+len("{{"),
+			directiveStart+len(openDelim),
+			closeDelim,
 			rules,
 		)
 		if directiveEnd < 0 {
-			cursor = directiveStart + len("{{")
+			cursor = directiveStart + len(openDelim)
 
 			continue
 		}
@@ -245,10 +316,11 @@ func matcherSourceSites(
 		}
 
 		line, column := matcherSourcePosition(source, directiveStart)
+		expr := strings.Trim(source[directiveStart+len(openDelim):directiveEnd-len(closeDelim)], " \t")
 		sites = append(sites, matcherSourceSite{
 			start:       start,
 			end:         end,
-			expression:  trimSpace(source[directiveStart+len("{{") : directiveEnd-len("}}")]),
+			expression:  expr,
 			original:    source[directiveStart:directiveEnd],
 			line:        line,
 			column:      column,
@@ -276,6 +348,7 @@ const (
 func matcherDirectiveEnd(
 	source string,
 	start int,
+	closeDelim string,
 	rules matcherSourceRules,
 ) int {
 	mode := matcherUnquoted
@@ -290,8 +363,8 @@ func matcherDirectiveEnd(
 			continue
 		}
 
-		if strings.HasPrefix(source[index:], "}}") {
-			return index + len("}}")
+		if strings.HasPrefix(source[index:], closeDelim) {
+			return index + len(closeDelim)
 		}
 
 		mode = matcherQuoteModeAt(source, index, character, slashes, rules)
@@ -448,6 +521,12 @@ func (p matcherProgram) resolveMap(value map[string]any) (map[string]any, error)
 	resolved := make(map[string]any, len(value))
 
 	for key, child := range value {
+		for _, site := range p.sites {
+			if strings.Contains(key, site.placeholder) {
+				return nil, fmt.Errorf("matcher %q: %w", site.original, errMatcherInMapKey)
+			}
+		}
+
 		resolvedChild, err := p.resolve(child)
 		if err != nil {
 			return nil, fmt.Errorf("resolve key %q: %w", key, err)
@@ -499,7 +578,7 @@ func (p matcherProgram) resolveString(value string) (any, error) {
 func (p matcherProgram) wholeMatcher(value string) Matcher {
 	for _, site := range p.sites {
 		if value == site.placeholder {
-			return site.matcher
+			return templateMatcher{Matcher: site.matcher, original: site.original}
 		}
 	}
 
@@ -510,7 +589,7 @@ func (p matcherProgram) wholeMatcher(value string) Matcher {
 	trimmed := strings.TrimSpace(value)
 	for _, site := range p.sites {
 		if trimmed == site.placeholder {
-			return site.matcher
+			return templateMatcher{Matcher: site.matcher, original: site.original}
 		}
 	}
 
@@ -720,11 +799,11 @@ func stripLineAnchors(pattern string) string {
 }
 
 func embeddedMatcherPattern(matcher Matcher) (string, error) {
-	switch typed := matcher.(type) {
+	switch typed := unwrapMatcher(matcher).(type) {
 	case anyIntMatcher:
 		return `-?\d+`, nil
 	case anyFloatMatcher:
-		return `-?\d+\.?\d*`, nil
+		return `-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?`, nil
 	case anyBoolMatcher:
 		return `(?:true|false)`, nil
 	case *regexMatcher:
@@ -783,7 +862,7 @@ func oneOfMatcherPattern(values []any) string {
 
 var (
 	matcherStringIntPattern   = regexp.MustCompile(`^-?\d+$`)
-	matcherStringFloatPattern = regexp.MustCompile(`^-?\d+\.?\d*$`)
+	matcherStringFloatPattern = regexp.MustCompile(`^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$`)
 )
 
 func matchStringMatcher(matcher Matcher, actual string) bool {
@@ -791,7 +870,7 @@ func matchStringMatcher(matcher Matcher, actual string) bool {
 		return true
 	}
 
-	switch matcher.(type) {
+	switch unwrapMatcher(matcher).(type) {
 	case anyIntMatcher:
 		return matcherStringIntPattern.MatchString(actual)
 	case anyFloatMatcher:
@@ -813,7 +892,8 @@ func stringValues(data any) map[string]struct{} {
 func collectStringValues(data any, values map[string]struct{}) {
 	switch value := data.(type) {
 	case map[string]any:
-		for _, child := range value {
+		for key, child := range value {
+			values[key] = struct{}{}
 			collectStringValues(child, values)
 		}
 	case []any:

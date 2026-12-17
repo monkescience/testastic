@@ -58,7 +58,7 @@ func compareChild(expected, actual any, path string, cfg *config, trace *compari
 func (c treeComparison) diagnostic() treeDiagnostic {
 	return treeDiagnostic{
 		expected: diagnosticExpected(c.expected, c.actual, c.path, c.config, c.trace),
-		actual:   cleanMatchersForDisplay(c.actual),
+		actual:   diagnosticActual(c.actual, c.path, c.config),
 	}
 }
 
@@ -70,7 +70,7 @@ func diagnosticExpected(expected, actual any, path string, cfg *config, trace co
 		}
 
 		if matched {
-			return actual
+			return diagnosticActual(actual, path, cfg)
 		}
 
 		return m.String()
@@ -79,14 +79,8 @@ func diagnosticExpected(expected, actual any, path string, cfg *config, trace co
 	switch exp := expected.(type) {
 	case map[string]any:
 		actMap, _ := actual.(map[string]any)
-		result := make(map[string]any, len(exp))
 
-		for key, val := range exp {
-			childPath := path + "." + key
-			result[key] = diagnosticExpected(val, actMap[key], childPath, cfg, trace.children[key])
-		}
-
-		return result
+		return diagnosticExpectedMap(exp, actMap, path, cfg, trace)
 
 	case []any:
 		actArr, _ := actual.([]any)
@@ -113,6 +107,32 @@ func diagnosticExpected(expected, actual any, path string, cfg *config, trace co
 	}
 }
 
+func diagnosticExpectedMap(
+	exp, actMap map[string]any, path string, cfg *config, trace comparisonTrace,
+) map[string]any {
+	result := make(map[string]any, len(exp))
+
+	for key, val := range exp {
+		childPath := path + "." + key
+		if cfg.isObjectFieldIgnored(childPath, key) {
+			continue
+		}
+
+		actVal, exists := actMap[key]
+		if m, ok := val.(Matcher); ok && isIgnore(m) {
+			if exists {
+				result[key] = diagnosticActual(actVal, childPath, cfg)
+			}
+
+			continue
+		}
+
+		result[key] = diagnosticExpected(val, actVal, childPath, cfg, trace.children[key])
+	}
+
+	return result
+}
+
 func diagnosticUnordered(expected, actual []any, path string, cfg *config, alignment *unorderedMatchResult) []any {
 	if alignment == nil {
 		matches := findUnorderedMatches(expected, actual, func(expectedIndex int, actualValue any) bool {
@@ -130,7 +150,8 @@ func diagnosticUnordered(expected, actual []any, path string, cfg *config, align
 
 	for actualIndex, expectedIndex := range matches.expectedByActual {
 		if expectedIndex >= 0 {
-			result = append(result, cleanMatchersForDisplay(actual[actualIndex]))
+			childPath := fmt.Sprintf("%s[%d]", path, actualIndex)
+			result = append(result, diagnosticActual(actual[actualIndex], childPath, cfg))
 
 			continue
 		}
@@ -155,20 +176,28 @@ func diagnosticUnordered(expected, actual []any, path string, cfg *config, align
 	return result
 }
 
-func cleanMatchersForDisplay(data any) any {
+func diagnosticActual(data any, path string, cfg *config) any {
 	switch v := data.(type) {
 	case map[string]any:
 		result := make(map[string]any, len(v))
+
 		for key, val := range v {
-			result[key] = cleanMatchersForDisplay(val)
+			childPath := path + "." + key
+			if cfg.isObjectFieldIgnored(childPath, key) {
+				continue
+			}
+
+			result[key] = diagnosticActual(val, childPath, cfg)
 		}
 
 		return result
 
 	case []any:
 		result := make([]any, len(v))
+
 		for i, val := range v {
-			result[i] = cleanMatchersForDisplay(val)
+			childPath := fmt.Sprintf("%s[%d]", path, i)
+			result[i] = diagnosticActual(val, childPath, cfg)
 		}
 
 		return result

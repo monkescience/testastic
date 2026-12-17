@@ -62,7 +62,7 @@ func TestAssertJSON_DiagnosticReusesDirectMatcherVerdict(t *testing.T) {
 			// given: a matcher whose result changes after its first evaluation
 			calls := &atomic.Int32{}
 			expression := "{{" + test.matcher + "}}"
-			testastic.RegisterMatcher(test.matcher, func(string) (testastic.Matcher, error) {
+			matcherOpt := testastic.WithMatcher(test.matcher, func(string) (testastic.Matcher, error) {
 				return comparisonStateMatcher{
 					accepted:   test.accepted,
 					calls:      calls,
@@ -75,7 +75,7 @@ func TestAssertJSON_DiagnosticReusesDirectMatcherVerdict(t *testing.T) {
 			mt := &mockT{}
 
 			// when: another field forces failure diagnostics
-			testastic.AssertJSON(mt, expectedFile, `{"value":"actual","status":"changed"}`)
+			testastic.AssertJSON(mt, expectedFile, `{"value":"actual","status":"changed"}`, matcherOpt)
 
 			// then: diagnostics retain the first verdict without evaluating the matcher again
 			if !mt.failed || mt.fatal {
@@ -114,7 +114,7 @@ func TestAssertYAML_DiagnosticReusesDirectMatcherVerdict(t *testing.T) {
 			// given: a matcher whose result changes after its first evaluation
 			calls := &atomic.Int32{}
 			expression := "{{" + test.matcher + "}}"
-			testastic.RegisterMatcher(test.matcher, func(string) (testastic.Matcher, error) {
+			matcherOpt := testastic.WithMatcher(test.matcher, func(string) (testastic.Matcher, error) {
 				return comparisonStateMatcher{
 					accepted:   test.accepted,
 					calls:      calls,
@@ -127,7 +127,7 @@ func TestAssertYAML_DiagnosticReusesDirectMatcherVerdict(t *testing.T) {
 			mt := &mockT{}
 
 			// when: another field forces failure diagnostics
-			testastic.AssertYAML(mt, expectedFile, "value: actual\nstatus: changed\n")
+			testastic.AssertYAML(mt, expectedFile, "value: actual\nstatus: changed\n", matcherOpt)
 
 			// then: diagnostics retain the first verdict without evaluating the matcher again
 			if !mt.failed || mt.fatal {
@@ -158,7 +158,7 @@ func TestAssertJSON_DiagnosticReusesUnorderedAlignment(t *testing.T) {
 		expression = "{{comparisonJSONValue}}"
 	)
 
-	testastic.RegisterMatcher(matcher, func(string) (testastic.Matcher, error) {
+	matcherOpt := testastic.WithMatcher(matcher, func(string) (testastic.Matcher, error) {
 		return comparisonValueMatcher{calls: calls, expression: expression, want: "z"}, nil
 	})
 
@@ -166,7 +166,7 @@ func TestAssertJSON_DiagnosticReusesUnorderedAlignment(t *testing.T) {
 		`{"items":["a","`+expression+`"],"status":"expected"}`)
 	passing := &mockT{}
 	testastic.AssertJSON(passing, expectedFile, `{"items":["z","a"],"status":"expected"}`,
-		testastic.IgnoreArrayOrderAt("$.items"))
+		matcherOpt, testastic.IgnoreArrayOrderAt("$.items"))
 
 	if passing.failed {
 		t.Fatalf("expected the reference comparison to pass, got: %s", passing.message)
@@ -179,7 +179,7 @@ func TestAssertJSON_DiagnosticReusesUnorderedAlignment(t *testing.T) {
 
 	// when: another field changes and forces diagnostics for the same array
 	testastic.AssertJSON(mt, expectedFile, `{"items":["z","a"],"status":"changed"}`,
-		testastic.IgnoreArrayOrderAt("$.items"))
+		matcherOpt, testastic.IgnoreArrayOrderAt("$.items"))
 
 	// then: the diagnostic reuses the reference alignment and adds no matcher evaluations
 	if !mt.failed || mt.fatal {
@@ -209,7 +209,7 @@ func TestAssertYAML_StreamDiagnosticReusesExpectedIndexAlignment(t *testing.T) {
 		expression = "{{comparisonYAMLStreamValue}}"
 	)
 
-	testastic.RegisterMatcher(matcher, func(string) (testastic.Matcher, error) {
+	matcherOpt := testastic.WithMatcher(matcher, func(string) (testastic.Matcher, error) {
 		return comparisonValueMatcher{calls: calls, expression: expression, want: "z"}, nil
 	})
 
@@ -218,7 +218,7 @@ func TestAssertYAML_StreamDiagnosticReusesExpectedIndexAlignment(t *testing.T) {
 	passing := &mockT{}
 	testastic.AssertYAML(passing, expectedFile,
 		"name: first\n---\nitems: [z, a]\nstatus: expected\n",
-		testastic.IgnoreArrayOrderAt("$.items"))
+		matcherOpt, testastic.IgnoreArrayOrderAt("$.items"))
 
 	if passing.failed {
 		t.Fatalf("expected the reference comparison to pass, got: %s", passing.message)
@@ -232,7 +232,7 @@ func TestAssertYAML_StreamDiagnosticReusesExpectedIndexAlignment(t *testing.T) {
 	// when: another field changes and forces diagnostics for the same array
 	testastic.AssertYAML(mt, expectedFile,
 		"name: first\n---\nitems: [z, a]\nstatus: changed\n",
-		testastic.IgnoreArrayOrderAt("$.items"))
+		matcherOpt, testastic.IgnoreArrayOrderAt("$.items"))
 
 	// then: the diagnostic reuses the reference alignment and adds no matcher evaluations
 	if !mt.failed || mt.fatal {
@@ -249,36 +249,29 @@ func TestAssertYAML_StreamDiagnosticReusesExpectedIndexAlignment(t *testing.T) {
 	}
 }
 
-func TestAssertJSON_UpdateUnequalUnorderedArrayDoesNotMatchCandidates(t *testing.T) {
+func TestAssertJSON_UpdateUnequalUnorderedArrayPreservesMatchedElement(t *testing.T) {
 	t.Parallel()
 
-	// given: an expected matcher occupies the first position of an unordered array
-
-	calls := &atomic.Int32{}
-
+	// given: an expected matcher in an unordered JSON array
 	const (
 		matcher    = "comparisonJSONUpdateValue"
 		expression = "{{comparisonJSONUpdateValue}}"
 	)
 
-	testastic.RegisterMatcher(matcher, func(string) (testastic.Matcher, error) {
-		return comparisonValueMatcher{calls: calls, expression: expression, want: "kept"}, nil
+	matcherOpt := testastic.WithMatcher(matcher, func(string) (testastic.Matcher, error) {
+		return comparisonValueMatcher{calls: &atomic.Int32{}, expression: expression, want: "kept"}, nil
 	})
 
 	expectedFile := writeComparisonExpected(t, "expected.json", `{"items":["`+expression+`"]}`)
 	mt := &mockT{}
 
-	// when: update mode receives an additional actual array element
-	testastic.AssertJSON(mt, expectedFile, `{"items":["kept","added"]}`,
-		testastic.IgnoreArrayOrderAt("$.items"), testastic.Update())
+	// when: update mode receives a reordered actual array with an extra element
+	testastic.AssertJSON(mt, expectedFile, `{"items":["added","kept"]}`,
+		matcherOpt, testastic.IgnoreArrayOrderAt("$.items"), testastic.Update())
 
-	// then: the update preserves the matcher without changing the existing update policy
+	// then: the matcher is preserved on the matching element while the added element stays literal
 	if mt.failed {
 		t.Fatalf("expected update to succeed, got: %s", mt.message)
-	}
-
-	if got := calls.Load(); got != 0 {
-		t.Errorf("Matcher.Match calls = %d, want 0", got)
 	}
 
 	content, err := os.ReadFile(expectedFile)
@@ -286,8 +279,9 @@ func TestAssertJSON_UpdateUnequalUnorderedArrayDoesNotMatchCandidates(t *testing
 		t.Fatalf("read updated expected file: %v", err)
 	}
 
-	if !strings.Contains(string(content), expression) || !strings.Contains(string(content), `"added"`) {
-		t.Errorf("updated JSON did not preserve the positional matcher: %s", content)
+	want := "{\n  \"items\": [\n    \"added\",\n    \"" + expression + "\"\n  ]\n}\n"
+	if string(content) != want {
+		t.Errorf("updated JSON = %q, want %q", string(content), want)
 	}
 }
 
@@ -295,13 +289,12 @@ func TestAssertYAML_UpdateUnequalUnorderedArrayPreservesMatcher(t *testing.T) {
 	t.Parallel()
 
 	// given: an unordered YAML array contains a matcher to preserve
-
 	const (
 		matcher    = "comparisonYAMLUpdateValue"
 		expression = "{{comparisonYAMLUpdateValue}}"
 	)
 
-	testastic.RegisterMatcher(matcher, func(string) (testastic.Matcher, error) {
+	matcherOpt := testastic.WithMatcher(matcher, func(string) (testastic.Matcher, error) {
 		return comparisonValueMatcher{calls: &atomic.Int32{}, expression: expression, want: "kept"}, nil
 	})
 
@@ -310,7 +303,7 @@ func TestAssertYAML_UpdateUnequalUnorderedArrayPreservesMatcher(t *testing.T) {
 
 	// when: update mode receives an additional actual array element
 	testastic.AssertYAML(mt, expectedFile, "items: [kept, added]\n",
-		testastic.IgnoreArrayOrderAt("$.items"), testastic.Update())
+		matcherOpt, testastic.IgnoreArrayOrderAt("$.items"), testastic.Update())
 
 	// then: the update preserves the matcher without changing the existing update policy
 	if mt.failed {

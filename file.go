@@ -45,7 +45,7 @@ func AssertFile(tb testing.TB, expectedFile string, actual any, opts ...Document
 	expectedLines := splitLines(string(expectedContent))
 	actualLines := splitLines(actualStr)
 
-	comparison, err := compareFileLinesWithMatcherReport(expectedLines, actualLines, cfg.Matchers)
+	comparison, err := compareFileLinesWithMatcherReport(expectedLines, actualLines, cfg.matcherOptions())
 	if err != nil {
 		tb.Fatalf("testastic: invalid expected file %s: %v", expectedFile, err)
 

@@ -79,7 +79,7 @@ func benchmarkStructuredComparison(b *testing.B, format, kind string, failing bo
 func benchmarkYAMLDocuments(b *testing.B, expected, actual any) (yamlDocuments, yamlDocuments) {
 	b.Helper()
 
-	expectedText, err := renderYAMLDocuments(yamlDocuments{cleanMatchersForDisplay(expected)})
+	expectedText, err := renderYAMLDocuments(yamlDocuments{diagnosticActual(expected, "$", &config{})})
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func benchmarkYAMLDocuments(b *testing.B, expected, actual any) (yamlDocuments, 
 		b.Fatal(err)
 	}
 
-	parsedExpected, err := parseExpectedYAMLString(expectedText, nil)
+	parsedExpected, err := parseExpectedYAMLString(expectedText, matcherCompileOptions{})
 	if err != nil {
 		b.Fatal(err)
 	}

@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -23,7 +22,7 @@ var (
 	errInvalidOneOfSyntax = errors.New("invalid oneOf syntax")
 
 	// errUnknownMatcher is returned when a matcher expression is not recognized.
-	// This can occur if a custom matcher was not registered with [WithMatcher] or [RegisterMatcher].
+	// This can occur if a custom matcher was not registered with [WithMatcher].
 	errUnknownMatcher = errors.New("unknown matcher")
 
 	// errInvalidMatcherName is returned when a matcher name fails the identifier grammar.
@@ -42,6 +41,15 @@ var (
 var matcherNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
 
 // Matcher defines the interface for custom value matching.
+//
+// The runtime type of actual passed to Match depends on the document format:
+//   - [AssertJSON]: string, bool, nil, [encoding/json.Number], map[string]any, or []any
+//   - [AssertYAML]: string, bool, nil, int64/uint64/float64, map[string]any, or []any
+//   - [AssertHTML] and [AssertFile]: string
+//
+// String is displayed in failure diffs and diagnostics. Golden-file updates
+// preserve the original template expression from the expected file rather than
+// calling String.
 type Matcher interface {
 	// Match returns true if the actual value matches the expected pattern.
 	Match(actual any) bool
@@ -124,7 +132,7 @@ func (m ignoreMatcher) String() string {
 }
 
 func isIgnore(m Matcher) bool {
-	_, ok := m.(ignoreMatcher)
+	_, ok := unwrapMatcher(m).(ignoreMatcher)
 
 	return ok
 }
@@ -391,11 +399,6 @@ func anyURL() Matcher {
 // and reported during template parsing.
 type MatcherFactory func(args string) (Matcher, error)
 
-var (
-	customMatchersMu sync.RWMutex
-	customMatchers   = make(map[string]MatcherFactory)
-)
-
 func isBuiltinMatcherName(name string) bool {
 	switch name {
 	case "anyString", "anyInt", "anyFloat", "anyBool", "anyValue",
@@ -422,70 +425,10 @@ func validateMatcherRegistration(name string, factory MatcherFactory) error {
 	return nil
 }
 
-// RegisterMatcher registers a custom matcher factory with the given name in
-// the global registry. Once registered, the matcher can be used in expected
-// files as {{name}} or {{name args}}.
-//
-// Prefer [WithMatcher] for per-assertion scoped matchers in parallel tests.
-// Registration with RegisterMatcher should typically happen in TestMain or an
-// init function to ensure matchers are available before tests run.
-//
-// RegisterMatcher panics if name does not match ^[A-Za-z_][A-Za-z0-9_-]*$, if
-// factory is nil, or if name matches a built-in matcher. Registering the same
-// valid name more than once overwrites the previous registration.
-//
-// Example without arguments:
-//
-//	testastic.RegisterMatcher("orderID", func(args string) (testastic.Matcher, error) {
-//	    return &orderIDMatcher{}, nil
-//	})
-//	// Use in expected file: "id": "{{orderID}}"
-//
-// Example with arguments:
-//
-//	testastic.RegisterMatcher("minLength", func(args string) (testastic.Matcher, error) {
-//	    n, err := strconv.Atoi(strings.TrimSpace(args))
-//	    if err != nil {
-//	        return nil, fmt.Errorf("minLength requires integer argument: %w", err)
-//	    }
-//	    return &minLengthMatcher{min: n}, nil
-//	})
-//	// Use in expected file: "name": "{{minLength 3}}"
-//
-// Custom matchers must implement the [Matcher] interface.
-func RegisterMatcher(name string, factory MatcherFactory) {
-	err := validateMatcherRegistration(name, factory)
-	if err != nil {
-		panic("testastic: " + err.Error())
-	}
-
-	customMatchersMu.Lock()
-	defer customMatchersMu.Unlock()
-
-	customMatchers[name] = factory
-}
-
-func getCustomMatcherFactory(name string) (MatcherFactory, bool) {
-	customMatchersMu.RLock()
-	defer customMatchersMu.RUnlock()
-
-	factory, ok := customMatchers[name]
-
-	return factory, ok
-}
-
-func lookupCustomMatcherFactory(name string, scoped map[string]MatcherFactory) (MatcherFactory, bool) {
-	if factory, ok := scoped[name]; ok {
-		return factory, true
-	}
-
-	return getCustomMatcherFactory(name)
-}
-
 // parseMatcher creates a Matcher from a template expression.
-// The expression is the content between {{ and }}, without the braces.
+// The expression is the content between the opening and closing delimiters.
 // Built-in matchers are always resolved first, followed by scoped matchers
-// from [WithMatcher] and finally global matchers from [RegisterMatcher].
+// registered with [WithMatcher].
 func parseMatcher(expr string, scoped map[string]MatcherFactory) (Matcher, error) {
 	if m, handled, err := parseBuiltinMatcher(expr); handled {
 		return m, err
@@ -493,7 +436,7 @@ func parseMatcher(expr string, scoped map[string]MatcherFactory) (Matcher, error
 
 	name, args, _ := strings.Cut(expr, " ")
 
-	factory, ok := lookupCustomMatcherFactory(name, scoped)
+	factory, ok := scoped[name]
 	if !ok {
 		return nil, fmt.Errorf("unknown matcher expression %q: %w", expr, errUnknownMatcher)
 	}
@@ -568,8 +511,8 @@ func parseRegexMatcher(expr string) (Matcher, error) {
 }
 
 func parseOneOfMatcher(expr string) (Matcher, error) {
-	values := extractQuotedArgs(expr[len("oneOf "):])
-	if len(values) > 0 {
+	values, ok := extractQuotedArgs(expr[len("oneOf "):])
+	if ok {
 		return oneOf(values...), nil
 	}
 
@@ -577,10 +520,10 @@ func parseOneOfMatcher(expr string) (Matcher, error) {
 }
 
 func extractBacktickArgValue(s string) (string, bool) {
-	s = trimSpace(s)
+	s = strings.Trim(s, " \t")
 	if len(s) >= 2 && s[0] == '`' {
-		end := indexOf(s[1:], '`')
-		if end >= 0 {
+		end := strings.IndexByte(s[1:], '`')
+		if end >= 0 && strings.Trim(s[end+2:], " \t") == "" {
 			return s[1 : end+1], true
 		}
 	}
@@ -592,7 +535,7 @@ func extractQuotedArgValue(s string) (string, bool) {
 	s = normalizeQuotedMatcherSyntax(s)
 	if len(s) >= 2 && s[0] == '"' {
 		end := quotedMatcherEnd(s)
-		if end >= 0 {
+		if end >= 0 && strings.Trim(s[end+1:], " \t") == "" {
 			unquoted, err := strconv.Unquote(s[:end+1])
 			if err == nil {
 				return unquoted, true
@@ -605,17 +548,22 @@ func extractQuotedArgValue(s string) (string, bool) {
 	return "", false
 }
 
-// extractQuotedArgs extracts multiple quoted strings.
-// Handles both regular quotes and JSON-escaped quotes (\" or \\").
-func extractQuotedArgs(s string) []any {
+// extractQuotedArgs extracts multiple quoted strings, rejecting any trailing
+// unquoted or malformed tokens. Handles both regular quotes and JSON-escaped
+// quotes (\" or \\").
+func extractQuotedArgs(s string) ([]any, bool) {
 	var result []any
 
 	s = normalizeQuotedMatcherSyntax(s)
 
-	for len(s) > 0 && s[0] == '"' {
+	for len(s) > 0 {
+		if s[0] != '"' {
+			return nil, false
+		}
+
 		end := quotedMatcherEnd(s)
 		if end < 0 {
-			break
+			return nil, false
 		}
 
 		unquoted, err := strconv.Unquote(s[:end+1])
@@ -625,14 +573,18 @@ func extractQuotedArgs(s string) []any {
 			result = append(result, s[1:end])
 		}
 
-		s = trimSpace(s[end+1:])
+		s = strings.Trim(s[end+1:], " \t")
 	}
 
-	return result
+	if len(result) == 0 {
+		return nil, false
+	}
+
+	return result, true
 }
 
 func normalizeQuotedMatcherSyntax(s string) string {
-	s = trimSpace(s)
+	s = strings.Trim(s, " \t")
 	if !strings.HasPrefix(s, `\"`) {
 		return s
 	}
@@ -656,31 +608,6 @@ func quotedMatcherEnd(s string) int {
 			escaped = true
 		case s[index] == '"':
 			return index
-		}
-	}
-
-	return -1
-}
-
-func trimSpace(s string) string {
-	start := 0
-
-	for start < len(s) && (s[start] == ' ' || s[start] == '\t') {
-		start++
-	}
-
-	end := len(s)
-	for end > start && (s[end-1] == ' ' || s[end-1] == '\t') {
-		end--
-	}
-
-	return s[start:end]
-}
-
-func indexOf(s string, c byte) int {
-	for i := range len(s) {
-		if s[i] == c {
-			return i
 		}
 	}
 

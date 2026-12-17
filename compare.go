@@ -18,7 +18,7 @@ var jsonNumberPattern = regexp.MustCompile(`^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:
 
 //nolint:funlen // Complex type dispatch is clearer in one function.
 func compareWithTrace(expected, actual any, path string, cfg *config, trace *comparisonTrace) []difference {
-	if cfg.IsFieldIgnored(path) {
+	if cfg.isExactPathIgnored(path) {
 		return nil
 	}
 
@@ -153,7 +153,7 @@ func compareObjects(
 
 	for key, expVal := range expected {
 		childPath := path + "." + key
-		if cfg.IsFieldIgnored(childPath) {
+		if cfg.isObjectFieldIgnored(childPath, key) {
 			continue
 		}
 
@@ -176,7 +176,7 @@ func compareObjects(
 
 	for key, actVal := range actMap {
 		childPath := path + "." + key
-		if cfg.IsFieldIgnored(childPath) {
+		if cfg.isObjectFieldIgnored(childPath, key) {
 			continue
 		}
 
@@ -509,7 +509,7 @@ func prepareUnorderedCandidates(values []any) []unorderedCandidate {
 }
 
 func (c unorderedCandidate) matches(actual unorderedCandidate, path string, cfg *config) bool {
-	if cfg.IsFieldIgnored(path) {
+	if cfg.isExactPathIgnored(path) {
 		return true
 	}
 
@@ -544,13 +544,13 @@ func isStringBoolObject(value map[string]any) bool {
 }
 
 func matchesStringBoolObject(expected, actual map[string]any, path string, cfg *config) bool {
-	if cfg.IsFieldIgnored(path) {
+	if cfg.isExactPathIgnored(path) {
 		return true
 	}
 
 	for key, value := range expected {
 		childPath := path + "." + key
-		if cfg.IsFieldIgnored(childPath) {
+		if cfg.isObjectFieldIgnored(childPath, key) {
 			continue
 		}
 
@@ -561,7 +561,7 @@ func matchesStringBoolObject(expected, actual map[string]any, path string, cfg *
 	}
 
 	for key := range actual {
-		if _, ok := expected[key]; !ok && !cfg.IsFieldIgnored(path+"."+key) {
+		if _, ok := expected[key]; !ok && !cfg.isObjectFieldIgnored(path+"."+key, key) {
 			return false
 		}
 	}

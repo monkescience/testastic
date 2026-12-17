@@ -338,3 +338,324 @@ func TestNilOptionsIgnoredAcrossAllFamilies(t *testing.T) {
 		testastic.Equal(t, "ok", strings.TrimSpace(res.Stdout))
 	})
 }
+
+func TestDisableMatchersAndWithDelimiters(t *testing.T) {
+	t.Parallel()
+
+	t.Run("DisableMatchers matches literal braces across all document formats", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected files containing literal GitHub Actions and Go template braces
+		dir := t.TempDir()
+		jsonPath := filepath.Join(dir, "workflow.json")
+		yamlPath := filepath.Join(dir, "workflow.yaml")
+		htmlPath := filepath.Join(dir, "template.html")
+		filePath := filepath.Join(dir, "template.txt")
+
+		jsonContent := `{"ref": "${{ github.ref }}", "name": "{{ .Values.name }}"}`
+		yamlContent := "run: echo ${{ github.sha }}\nname: '{{ .Values.name }}'\n"
+		htmlContent := `<p>{{ user.name }}</p>`
+		fileContent := "sha=${{ github.sha }}\n"
+
+		testastic.RequireNoError(t, os.WriteFile(jsonPath, []byte(jsonContent), 0o600))
+		testastic.RequireNoError(t, os.WriteFile(yamlPath, []byte(yamlContent), 0o600))
+		testastic.RequireNoError(t, os.WriteFile(htmlPath, []byte(htmlContent), 0o600))
+		testastic.RequireNoError(t, os.WriteFile(filePath, []byte(fileContent), 0o600))
+
+		// when: asserting each format with DisableMatchers
+		// then: literal {{...}} text compares verbatim without matcher errors
+		testastic.AssertJSON(t, jsonPath, jsonContent, testastic.DisableMatchers())
+		testastic.AssertYAML(t, yamlPath, yamlContent, testastic.DisableMatchers())
+		testastic.AssertHTML(t, htmlPath, htmlContent, testastic.DisableMatchers())
+		testastic.AssertFile(t, filePath, fileContent, testastic.DisableMatchers())
+	})
+
+	t.Run("WithDelimiters mixes literal braces with dynamic matchers and preserves them on update", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected files with literal {{...}} text and [[...]] matchers
+		dir := t.TempDir()
+		jsonPath := filepath.Join(dir, "expected.json")
+		yamlPath := filepath.Join(dir, "expected.yaml")
+		htmlPath := filepath.Join(dir, "expected.html")
+		filePath := filepath.Join(dir, "expected.txt")
+
+		testastic.RequireNoError(t, os.WriteFile(jsonPath,
+			[]byte(`{"ref": "${{ github.ref }}", "id": "[[anyUUID]]", "status": "old"}`), 0o600))
+		testastic.RequireNoError(t, os.WriteFile(yamlPath,
+			[]byte("ref: '${{ github.ref }}'\nid: [[anyUUID]]\nstatus: old\n"), 0o600))
+		testastic.RequireNoError(t, os.WriteFile(htmlPath,
+			[]byte(`<div><span>{{ user.name }}</span><p>[[anyInt]]</p><em>old</em></div>`), 0o600))
+		testastic.RequireNoError(t, os.WriteFile(filePath,
+			[]byte("ref=${{ github.ref }}\nid=[[anyUUID]]\nstatus=old\n"), 0o600))
+
+		delimOpt := testastic.WithDelimiters("[[", "]]")
+		uuid := "550e8400-e29b-41d4-a716-446655440000"
+
+		// when: asserting matching content and then updating with changed literal fields
+		testastic.AssertJSON(t, jsonPath,
+			`{"ref": "${{ github.ref }}", "id": "`+uuid+`", "status": "old"}`, delimOpt)
+		testastic.AssertYAML(t, yamlPath,
+			"ref: '${{ github.ref }}'\nid: "+uuid+"\nstatus: old\n", delimOpt)
+		testastic.AssertHTML(t, htmlPath,
+			`<div><span>{{ user.name }}</span><p>42</p><em>old</em></div>`, delimOpt)
+		testastic.AssertFile(t, filePath,
+			"ref=${{ github.ref }}\nid="+uuid+"\nstatus=old\n", delimOpt)
+
+		testastic.AssertJSON(t, jsonPath,
+			`{"ref": "${{ github.ref }}", "id": "`+uuid+`", "status": "new"}`, delimOpt, testastic.Update())
+		testastic.AssertYAML(t, yamlPath,
+			"ref: '${{ github.ref }}'\nid: "+uuid+"\nstatus: new\n", delimOpt, testastic.Update())
+		testastic.AssertHTML(t, htmlPath,
+			`<div><span>{{ user.name }}</span><p>42</p><em>new</em></div>`, delimOpt, testastic.Update())
+		testastic.AssertFile(t, filePath,
+			"ref=${{ github.ref }}\nid="+uuid+"\nstatus=new\n", delimOpt, testastic.Update())
+
+		// then: updated files keep both literal {{...}} text and custom-delimited matchers
+		for _, tc := range []struct {
+			path    string
+			matcher string
+			literal string
+		}{
+			{path: jsonPath, matcher: "[[anyUUID]]", literal: "${{ github.ref }}"},
+			{path: yamlPath, matcher: "[[anyUUID]]", literal: "${{ github.ref }}"},
+			{path: htmlPath, matcher: "[[anyInt]]", literal: "{{ user.name }}"},
+			{path: filePath, matcher: "[[anyUUID]]", literal: "${{ github.ref }}"},
+		} {
+			content, err := os.ReadFile(tc.path)
+			testastic.RequireNoError(t, err)
+			testastic.Contains(t, string(content), tc.matcher)
+			testastic.Contains(t, string(content), tc.literal)
+			testastic.Contains(t, string(content), "new")
+		}
+
+		// when: re-asserting the updated files with WithDelimiters
+		// then: all four updated golden files pass with fresh dynamic values
+		otherUUID := "6ba7b810-9dad-11d1-80b4-00c04fd430c8"
+		testastic.AssertJSON(t, jsonPath,
+			`{"ref": "${{ github.ref }}", "id": "`+otherUUID+`", "status": "new"}`, delimOpt)
+		testastic.AssertYAML(t, yamlPath,
+			"ref: '${{ github.ref }}'\nid: "+otherUUID+"\nstatus: new\n", delimOpt)
+		testastic.AssertHTML(t, htmlPath,
+			`<div><span>{{ user.name }}</span><p>99</p><em>new</em></div>`, delimOpt)
+		testastic.AssertFile(t, filePath,
+			"ref=${{ github.ref }}\nid="+otherUUID+"\nstatus=new\n", delimOpt)
+	})
+
+	t.Run("DisableMatchers preserves literal braces in YAML during Update", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an expected YAML file containing literal template syntax and an outdated field
+		path := filepath.Join(t.TempDir(), "helm.yaml")
+		testastic.RequireNoError(t, os.WriteFile(path,
+			[]byte("name: '{{ .Values.name }}'\nversion: old\n"), 0o600))
+
+		actual := "name: '{{ .Values.name }}'\nversion: new\n"
+
+		// when: updating with DisableMatchers and re-asserting
+		testastic.AssertYAML(t, path, actual, testastic.DisableMatchers(), testastic.Update())
+		testastic.AssertYAML(t, path, actual, testastic.DisableMatchers())
+
+		// then: the literal braces remain quoted as valid YAML and preserved verbatim
+		content, err := os.ReadFile(path)
+		testastic.RequireNoError(t, err)
+		testastic.Contains(t, string(content), "{{ .Values.name }}")
+		testastic.Contains(t, string(content), "version: new")
+	})
+
+	t.Run("WithDelimiters rejects empty delimiters fatally", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an expected JSON file and empty open or close delimiters
+		path := filepath.Join(t.TempDir(), "expected.json")
+		testastic.RequireNoError(t, os.WriteFile(path, []byte(`{"a": 1}`), 0o600))
+
+		mtOpen := &mockT{}
+		mtClose := &mockT{}
+
+		// when: asserting with empty open or close delimiter
+		testastic.AssertJSON(mtOpen, path, `{"a": 1}`, testastic.WithDelimiters("", "]]"))
+		testastic.AssertJSON(mtClose, path, `{"a": 1}`, testastic.WithDelimiters("[[", ""))
+
+		// then: both fail fatally with an invalid delimiter error
+		testastic.True(t, mtOpen.fatal)
+		testastic.Contains(t, mtOpen.message, "delimiters must not be empty")
+		testastic.True(t, mtClose.fatal)
+		testastic.Contains(t, mtClose.message, "delimiters must not be empty")
+	})
+}
+
+func TestHTMLPathOptionsAndIgnoreFieldsRestrictions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("IgnoreFields is rejected on AssertHTML", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an expected HTML file
+		path := filepath.Join(t.TempDir(), "expected.html")
+		testastic.RequireNoError(t, os.WriteFile(path, []byte(`<p>ok</p>`), 0o600))
+
+		mt := &mockT{}
+
+		// when: calling AssertHTML with IgnoreFields
+		testastic.AssertHTML(mt, path, `<p>ok</p>`, testastic.IgnoreFields("p"))
+
+		// then: it fails fatally as an unsupported option
+		testastic.True(t, mt.fatal)
+		testastic.Contains(t, mt.message, "unsupported options for AssertHTML: IgnoreFields")
+	})
+
+	t.Run("IgnoreElementAt is rejected on non-HTML assertions", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected JSON, YAML, and text files
+		dir := t.TempDir()
+		jsonPath := filepath.Join(dir, "a.json")
+		yamlPath := filepath.Join(dir, "a.yaml")
+		filePath := filepath.Join(dir, "a.txt")
+
+		testastic.RequireNoError(t, os.WriteFile(jsonPath, []byte(`{"a":1}`), 0o600))
+		testastic.RequireNoError(t, os.WriteFile(yamlPath, []byte("a: 1\n"), 0o600))
+		testastic.RequireNoError(t, os.WriteFile(filePath, []byte("a\n"), 0o600))
+
+		mtJSON := &mockT{}
+		mtYAML := &mockT{}
+		mtFile := &mockT{}
+
+		// when: calling non-HTML assertions with IgnoreElementAt
+		testastic.AssertJSON(mtJSON, jsonPath, `{"a":1}`, testastic.IgnoreElementAt("html > body > div"))
+		testastic.AssertYAML(mtYAML, yamlPath, "a: 1\n", testastic.IgnoreElementAt("html > body > div"))
+		testastic.AssertFile(mtFile, filePath, "a\n", testastic.IgnoreElementAt("html > body > div"))
+
+		// then: all fail fatally as unsupported options
+		for _, mt := range []*mockT{mtJSON, mtYAML, mtFile} {
+			testastic.True(t, mt.fatal)
+			testastic.Contains(t, mt.message, "IgnoreElementAt")
+		}
+	})
+
+	t.Run("IgnoreElementAt and IgnoreAttributeAt support indexed HTML sibling paths", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected HTML with two sibling spans
+		path := filepath.Join(t.TempDir(), "siblings.html")
+		testastic.RequireNoError(t, os.WriteFile(path,
+			[]byte(`<div><span id="a">first</span><span id="b">second</span></div>`), 0o600))
+
+		// when: ignoring only the second span's element or attribute by index [1]
+		// then: differences at index [1] are ignored
+		testastic.AssertHTML(t, path,
+			`<div><span id="a">first</span><span id="changed">changed</span></div>`,
+			testastic.IgnoreElementAt("html > body > div > span[1]"),
+		)
+		testastic.AssertHTML(t, path,
+			`<div><span id="a">first</span><span id="changed">second</span></div>`,
+			testastic.IgnoreAttributeAt("html > body > div > span[1]@id"),
+		)
+
+		// when: index 0 differs while only index [1] is ignored
+		mt := &mockT{}
+		testastic.AssertHTML(mt, path,
+			`<div><span id="changed">first</span><span id="b">second</span></div>`,
+			testastic.IgnoreAttributeAt("html > body > div > span[1]@id"),
+		)
+
+		// then: index 0 still fails strictly
+		testastic.True(t, mt.failed)
+	})
+
+	t.Run("IgnoreChildOrderAt cascades to descendant HTML elements", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected HTML with a nested list under an ignored-order parent container
+		path := filepath.Join(t.TempDir(), "nested.html")
+		testastic.RequireNoError(t, os.WriteFile(path,
+			[]byte(`<section><div><ul><li>one</li><li>two</li></ul></div></section>`), 0o600))
+
+		actual := `<section><div><ul><li>two</li><li>one</li></ul></div></section>`
+
+		// when: setting IgnoreChildOrderAt on an ancestor container
+		// then: child order is also ignored inside descendant elements
+		testastic.AssertHTML(t, path, actual, testastic.IgnoreChildOrderAt("html > body > section > div"))
+	})
+
+	t.Run("IgnoreFields filters JSON and YAML failure diffs and matches dotted keys", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected JSON and YAML files with dotted keys and a failing field
+		dir := t.TempDir()
+		jsonPath := filepath.Join(dir, "k8s.json")
+		yamlPath := filepath.Join(dir, "k8s.yaml")
+
+		testastic.RequireNoError(t, os.WriteFile(jsonPath,
+			[]byte(`{"labels":{"app.kubernetes.io/version":"1.0"},"status":"old"}`), 0o600))
+		testastic.RequireNoError(t, os.WriteFile(yamlPath,
+			[]byte("labels:\n  app.kubernetes.io/version: \"1.0\"\nstatus: old\n"), 0o600))
+
+		mtJSON := &mockT{}
+		mtYAML := &mockT{}
+
+		// when: asserting with IgnoreFields on the dotted key while another field fails
+		testastic.AssertJSON(mtJSON, jsonPath,
+			`{"labels":{"app.kubernetes.io/version":"2.0"},"status":"new"}`,
+			testastic.IgnoreFields("app.kubernetes.io/version"),
+		)
+		testastic.AssertYAML(mtYAML, yamlPath,
+			"labels:\n  app.kubernetes.io/version: \"2.0\"\nstatus: new\n",
+			testastic.IgnoreFields("app.kubernetes.io/version"),
+		)
+
+		// then: both fail on status and exclude the ignored dotted field from the diff
+		testastic.True(t, mtJSON.failed)
+		testastic.NotContains(t, mtJSON.message, "app.kubernetes.io/version")
+		testastic.Contains(t, mtJSON.message, "new")
+
+		testastic.True(t, mtYAML.failed)
+		testastic.NotContains(t, mtYAML.message, "app.kubernetes.io/version")
+		testastic.Contains(t, mtYAML.message, "new")
+
+		// when: status matches and only the dotted key differs
+		// then: both assertions pass
+		testastic.AssertJSON(t, jsonPath,
+			`{"labels":{"app.kubernetes.io/version":"2.0"},"status":"old"}`,
+			testastic.IgnoreFields("app.kubernetes.io/version"),
+		)
+		testastic.AssertYAML(t, yamlPath,
+			"labels:\n  app.kubernetes.io/version: \"2.0\"\nstatus: old\n",
+			testastic.IgnoreFields("app.kubernetes.io/version"),
+		)
+	})
+
+	t.Run("IgnoreFields does not falsely ignore dotted keys sharing a trailing segment", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected JSON and YAML with both "version" and "app.version" keys
+		dir := t.TempDir()
+		jsonPath := filepath.Join(dir, "dotted.json")
+		yamlPath := filepath.Join(dir, "dotted.yaml")
+
+		testastic.RequireNoError(t, os.WriteFile(jsonPath,
+			[]byte(`{"labels":{"app.version":"1.0","version":"a"}}`), 0o600))
+		testastic.RequireNoError(t, os.WriteFile(yamlPath,
+			[]byte("labels:\n  app.version: \"1.0\"\n  version: a\n"), 0o600))
+
+		mtJSON := &mockT{}
+		mtYAML := &mockT{}
+
+		// when: ignoring "version" while "app.version" mismatches
+		testastic.AssertJSON(mtJSON, jsonPath,
+			`{"labels":{"app.version":"2.0","version":"b"}}`,
+			testastic.IgnoreFields("version"),
+		)
+		testastic.AssertYAML(mtYAML, yamlPath,
+			"labels:\n  app.version: \"2.0\"\n  version: b\n",
+			testastic.IgnoreFields("version"),
+		)
+
+		// then: both fail on the "app.version" mismatch rather than ignoring it
+		testastic.True(t, mtJSON.failed)
+		testastic.Contains(t, mtJSON.message, "app.version")
+		testastic.True(t, mtYAML.failed)
+		testastic.Contains(t, mtYAML.message, "app.version")
+	})
+}

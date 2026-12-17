@@ -38,7 +38,7 @@ func AssertHTML(tb testing.TB, expectedFile string, actual any, opts ...Document
 		return
 	}
 
-	expected, err := parseExpectedHTMLFile(expectedFile, cfg.Matchers)
+	expected, err := parseExpectedHTMLFile(expectedFile, cfg.matcherOptions())
 	if err != nil {
 		tb.Fatalf("testastic: %v", err)
 
@@ -110,7 +110,7 @@ func updateExpectedHTMLFile(path string, expectedRoot, actualNode *htmlNode, cfg
 	}
 
 	merged := restoreHTMLMatchers(expectedRoot, actualNode, pathRoot, cfg)
-	formatted := renderPrettyHTML(merged, 0)
+	formatted := renderPrettyHTMLForUpdate(merged, 0)
 
 	return writeHTMLFile(path, []byte(formatted))
 }

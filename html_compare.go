@@ -103,7 +103,7 @@ func (c htmlComparison) diagnostic() htmlDiagnostic {
 func comparehtmlNodes(
 	expected, actual *htmlNode, path string, cfg *config, trace *htmlTrace,
 ) []htmlDifference {
-	if cfg.isHTMLFieldIgnored(path, expected.Tag) {
+	if cfg.isElementPathIgnored(path) {
 		return nil
 	}
 
@@ -388,7 +388,7 @@ func isSignificantHTMLNode(node *htmlNode, cfg *config) bool {
 		return false
 	}
 
-	if cfg.isHTMLFieldIgnored(node.Path, node.Tag) {
+	if cfg.isElementPathIgnored(node.Path) {
 		return false
 	}
 
@@ -418,6 +418,14 @@ func isIgnoreTextNode(node *htmlNode) bool {
 }
 
 func buildChildPath(parentPath string, node *htmlNode, _ int) string {
+	if node == nil {
+		return parentPath
+	}
+
+	if node.Path != "" {
+		return node.Path
+	}
+
 	if node.Type == htmlText {
 		return parentPath + " (text)"
 	}

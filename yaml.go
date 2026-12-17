@@ -2,7 +2,8 @@ package testastic
 
 import (
 	"fmt"
-	"regexp"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/goccy/go-yaml"
@@ -37,7 +38,7 @@ func AssertYAML(tb testing.TB, expectedFile string, actual any, opts ...Document
 		return
 	}
 
-	expected, err := parseExpectedYAMLFile(expectedFile, cfg.Matchers)
+	expected, err := parseExpectedYAMLFile(expectedFile, cfg.matcherOptions())
 	if err != nil {
 		tb.Fatalf("testastic: %v", err)
 
@@ -154,12 +155,12 @@ func normalizeYAMLData(data any) any {
 func createExpectedYAMLFile(path string, actual []byte) error {
 	documents, err := parseYAMLDocuments(actual)
 	if err != nil {
-		return writeYAMLFile(path, actual)
+		return fmt.Errorf("failed to parse actual YAML for create: %w", err)
 	}
 
 	formatted, err := renderYAMLDocuments(documents)
 	if err != nil {
-		return writeYAMLFile(path, actual)
+		return fmt.Errorf("failed to format YAML: %w", err)
 	}
 
 	return writeYAMLFile(path, []byte(formatted))
@@ -168,7 +169,7 @@ func createExpectedYAMLFile(path string, actual []byte) error {
 func updateExpectedYAMLFile(path string, actual []byte, expected *expectedYAML, cfg *config) error {
 	actualDocuments, err := parseYAMLDocuments(actual)
 	if err != nil {
-		return writeYAMLFile(path, actual)
+		return fmt.Errorf("failed to parse actual YAML for update: %w", err)
 	}
 
 	mergedDocuments := make(yamlDocuments, len(actualDocuments))
@@ -181,7 +182,7 @@ func updateExpectedYAMLFile(path string, actual []byte, expected *expectedYAML, 
 		}
 
 		documentContext := stream.document(index)
-		mergedDocuments[index] = restoreYAMLMatchers(
+		mergedDocuments[index] = restoreTreeMatchers(
 			expectedDocument,
 			document,
 			documentContext.path,
@@ -191,97 +192,122 @@ func updateExpectedYAMLFile(path string, actual []byte, expected *expectedYAML, 
 
 	formatted, err := renderYAMLDocuments(mergedDocuments)
 	if err != nil {
-		return writeYAMLFile(path, actual)
+		return fmt.Errorf("failed to format YAML: %w", err)
 	}
 
-	content := restoreYAMLTemplateExpressions(formatted)
+	content := formatted
+
+	if !cfg.DisableMatchers {
+		openDelim, closeDelim := cfg.matcherOptions().delimiters()
+		content = restoreYAMLTemplateExpressions(formatted, openDelim, closeDelim)
+	}
 
 	return writeYAMLFile(path, []byte(content))
 }
 
-// restoreYAMLMatchers walks actual data and restores matchers from the expected tree.
-func restoreYAMLMatchers(expected, actual any, path string, cfg *config) any {
-	if matcher, ok := expected.(Matcher); ok {
-		return matcher.String()
+// restoreYAMLTemplateExpressions strips YAML-added quotes from whole-value
+// template expressions (such as '{{anyString}}' or "{{regex \"^\\d{2,4}$\"}}")
+// so updated YAML golden files read naturally: name: {{anyString}}.
+func restoreYAMLTemplateExpressions(content, openDelim, closeDelim string) string {
+	lines := strings.Split(content, "\n")
+	for i, line := range lines {
+		lines[i] = unquoteYAMLTemplateLine(line, openDelim, closeDelim)
 	}
 
-	switch actualValue := actual.(type) {
-	case map[string]any:
-		expectedMap, _ := expected.(map[string]any)
-		result := make(map[string]any, len(actualValue))
-
-		for key, value := range actualValue {
-			childPath := path + "." + key
-			result[key] = restoreYAMLMatchers(expectedMap[key], value, childPath, cfg)
-		}
-
-		return result
-
-	case []any:
-		expectedArray, _ := expected.([]any)
-		if cfg.ShouldIgnoreArrayOrder(path) {
-			return restoreUnorderedYAMLMatchers(expectedArray, actualValue, path, cfg)
-		}
-
-		result := make([]any, len(actualValue))
-
-		for index, value := range actualValue {
-			var expectedValue any
-			if index < len(expectedArray) {
-				expectedValue = expectedArray[index]
-			}
-
-			childPath := fmt.Sprintf("%s[%d]", path, index)
-			result[index] = restoreYAMLMatchers(expectedValue, value, childPath, cfg)
-		}
-
-		return result
-
-	default:
-		return actualValue
-	}
+	return strings.Join(lines, "\n")
 }
 
-func restoreUnorderedYAMLMatchers(expected, actual []any, path string, cfg *config) []any {
-	matches := findUnorderedMatches(expected, actual, func(expectedIndex int, actualValue any) bool {
-		childPath := fmt.Sprintf("%s[%d]", path, expectedIndex)
+func unquoteYAMLTemplateLine(line, openDelim, closeDelim string) string {
+	prefix, scalar, ok := splitYAMLQuotedScalar(line)
+	if !ok {
+		return line
+	}
 
-		return len(compare(expected[expectedIndex], actualValue, childPath, cfg)) == 0
-	})
+	unquoted, ok := unquoteYAMLScalar(scalar)
+	if !ok || strings.ContainsRune(unquoted, '\n') {
+		return line
+	}
 
-	result := make([]any, len(actual))
-	copy(result, actual)
+	if !isWholeYAMLTemplateExpression(unquoted, openDelim, closeDelim) {
+		return line
+	}
 
-	for actualIndex, expectedIndex := range matches.expectedByActual {
-		if expectedIndex < 0 {
+	return prefix + unquoted
+}
+
+const minQuotedScalarLen = 2
+
+func splitYAMLQuotedScalar(line string) (string, string, bool) {
+	trimmedRight := strings.TrimRight(line, " \t")
+	if len(trimmedRight) < minQuotedScalarLen {
+		return "", "", false
+	}
+
+	last := trimmedRight[len(trimmedRight)-1]
+	if last != '\'' && last != '"' {
+		return "", "", false
+	}
+
+	trimmedLeft := strings.TrimLeft(trimmedRight, " \t")
+	if len(trimmedLeft) >= minQuotedScalarLen && trimmedLeft[0] == last {
+		prefixLen := len(trimmedRight) - len(trimmedLeft)
+
+		return trimmedRight[:prefixLen], trimmedLeft, true
+	}
+
+	for _, marker := range []string{": ", "- "} {
+		_, rest, found := strings.Cut(trimmedRight, marker)
+		if !found {
 			continue
 		}
 
-		childPath := fmt.Sprintf("%s[%d]", path, expectedIndex)
-		result[actualIndex] = restoreYAMLMatchers(expected[expectedIndex], actual[actualIndex], childPath, cfg)
-	}
+		trimmedRest := strings.TrimLeft(rest, " \t")
+		if len(trimmedRest) >= minQuotedScalarLen && trimmedRest[0] == last {
+			prefixLen := len(trimmedRight) - len(trimmedRest)
 
-	for index, expectedIndex := range matches.unmatchedExpected {
-		if index >= len(matches.unusedActual) {
-			break
+			return trimmedRight[:prefixLen], trimmedRest, true
 		}
-
-		actualIndex := matches.unusedActual[index]
-		childPath := fmt.Sprintf("%s[%d]", path, expectedIndex)
-		result[actualIndex] = restoreYAMLMatchers(expected[expectedIndex], actual[actualIndex], childPath, cfg)
 	}
 
-	return result
+	return "", "", false
 }
 
-// restoreYAMLTemplateExpressions strips YAML-added quotes from template expressions.
-// The YAML marshaler quotes strings containing {{ }} (since {{ starts a YAML flow mapping),
-// producing e.g. "{{anyString}}" or '{{anyString}}'. This function restores the unquoted
-// form so the file reads naturally: name: {{anyString}}.
-func restoreYAMLTemplateExpressions(content string) string {
-	re := regexp.MustCompile(`["'](\{\{(?:[^}` + "`" + `]+|` + "`" + `[^` + "`" + `]*` + "`" + `)+\}\})["']`)
+func unquoteYAMLScalar(scalar string) (string, bool) {
+	if len(scalar) < minQuotedScalarLen {
+		return "", false
+	}
 
-	return re.ReplaceAllString(content, "$1")
+	switch scalar[0] {
+	case '\'':
+		if scalar[len(scalar)-1] != '\'' {
+			return "", false
+		}
+
+		return strings.ReplaceAll(scalar[1:len(scalar)-1], "''", "'"), true
+	case '"':
+		unquoted, err := strconv.Unquote(scalar)
+		if err != nil {
+			return "", false
+		}
+
+		return unquoted, true
+	default:
+		return "", false
+	}
+}
+
+func isWholeYAMLTemplateExpression(value, openDelim, closeDelim string) bool {
+	if !strings.HasPrefix(value, openDelim) || !strings.HasSuffix(value, closeDelim) {
+		return false
+	}
+
+	rules := matcherSourceRules{
+		unclosedBacktickConsumes: true,
+		openDelim:                openDelim,
+		closeDelim:               closeDelim,
+	}
+
+	return matcherDirectiveEnd(value, len(openDelim), closeDelim, rules) == len(value)
 }
 
 func writeYAMLFile(path string, data []byte) error {
