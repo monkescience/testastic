@@ -37,12 +37,18 @@
 //   - {{anyFloat}} - matches any number
 //   - {{anyBool}} - matches any boolean
 //   - {{anyValue}} - matches any value including null
-//   - {{anyUUID}} - matches UUID strings (RFC 4122)
+//   - {{anyUUID}} - matches UUID strings (RFC 4122 hex format)
 //   - {{anyDateTime}} - matches ISO 8601 datetime strings
-//   - {{anyURL}} - matches URL strings
+//   - {{anyURL}} - matches HTTP and HTTPS URL strings
 //   - {{ignore}} - skips the field during comparison
 //   - {{regex `pattern`}} - matches against a regular expression
 //   - {{oneOf "a" "b"}} - matches one of the specified values
+//
+// Matchers work both as whole values and embedded inside string values across
+// JSON, YAML, HTML, and plain text files. For expected files containing literal
+// {{...}} syntax (such as Go templates, Helm charts, or GitHub Actions
+// workflows), use [DisableMatchers] to match literally or [WithDelimiters] to
+// choose alternate delimiters such as "[[" and "]]".
 //
 // # Comparison Options
 //
@@ -51,7 +57,9 @@
 //	testastic.AssertJSON(t, expected, actual,
 //	    testastic.IgnoreArrayOrder(),               // ignore order globally
 //	    testastic.IgnoreArrayOrderAt("$.items"),    // ignore order at path
-//	    testastic.IgnoreFields("id", "timestamp"),  // exclude fields
+//	    testastic.IgnoreFields("id", "timestamp"),  // exclude JSON/YAML fields
+//	    testastic.WithDelimiters("[[", "]]"),       // override matcher delimiters
+//	    testastic.DisableMatchers(),                // treat expected file literally
 //	    testastic.WithMessage("user creation"),     // custom failure message
 //	    testastic.WithMessagef("user %d", userID),  // formatted failure message
 //	)
@@ -66,6 +74,7 @@
 //	    testastic.IgnoreChildOrder(),                       // order-insensitive globally
 //	    testastic.IgnoreChildOrderAt("html > body > ul"),   // order-insensitive at path
 //	    testastic.IgnoreElements("script", "style"),        // exclude elements by tag
+//	    testastic.IgnoreElementAt("html > body > div[1]"),  // exclude element at path
 //	    testastic.IgnoreAttributes("class", "style"),       // exclude attributes globally
 //	    testastic.IgnoreAttributeAt("html > body > div@id"), // exclude attribute at path
 //	)
@@ -183,11 +192,11 @@
 //	    return service.Status()
 //	}, 3*time.Second, testastic.WithInterval(50*time.Millisecond))
 //
-//	testastic.EventuallyNil(t, func() any {
+//	testastic.EventuallyNil(t, func() *Item {
 //	    return cache.Get("key")
 //	}, 2*time.Second)
 //
-//	testastic.EventuallyNotNil(t, func() any {
+//	testastic.EventuallyNotNil(t, func() *Item {
 //	    return cache.Get("key")
 //	}, 2*time.Second)
 //
@@ -209,8 +218,8 @@
 //
 // # Custom Matchers
 //
-// Scope a custom matcher to a single assertion with [WithMatcher] for safe
-// parallel tests:
+// Register custom matchers per assertion with [WithMatcher] (or store a
+// reusable [DocumentOption] variable in your test package):
 //
 //	testastic.AssertJSON(t, expected, actual,
 //	    testastic.WithMatcher("customID", func(args string) (testastic.Matcher, error) {
@@ -218,11 +227,40 @@
 //	    }),
 //	)
 //
-// Or register a global matcher once in TestMain with [RegisterMatcher]:
+// Then use in expected files: "id": "{{customID}}". See [Matcher] for the
+// runtime value types passed to Match in each document format (for example,
+// JSON numbers arrive as [encoding/json.Number]).
 //
-//	testastic.RegisterMatcher("customID", func(args string) (testastic.Matcher, error) {
-//	    return myCustomMatcher{}, nil
-//	})
+// # Process and CLI Testing
 //
-// Then use in expected files: "id": "{{customID}}"
+// Build coverage-instrumented Go binaries once and exercise them as short-lived
+// CLI commands or long-running services:
+//
+//	var apiBinary *testastic.Binary
+//
+//	func TestMain(m *testing.M) {
+//	    apiBinary = testastic.BuildBinaryMain(m, "./cmd/api")
+//	    code := testastic.CollectSubprocessCoverage(m, "coverage/process.out")
+//	    apiBinary.Cleanup()
+//	    os.Exit(code)
+//	}
+//
+//	func TestAPI(t *testing.T) {
+//	    proc := apiBinary.Start(t,
+//	        testastic.HTTPCheck(8080, "/health"),
+//	        testastic.WithPort(8080),
+//	        testastic.WithEnv("APP_ENV=test"),
+//	    )
+//
+//	    resp, err := http.Get(proc.URL() + "/api/users")
+//	    testastic.RequireNoError(t, err)
+//	    defer resp.Body.Close()
+//
+//	    testastic.AssertJSON(t, "testdata/users.expected.json", resp.Body)
+//	}
+//
+// For CLI binaries, use [Binary.Run] or [Binary.RunWithOptions] (with
+// [WithEnv], [WithStdin], [WithRunTimeout], and [WithWorkDir]) to capture
+// stdout, stderr, and the exit code in a [RunResult]. Use [BuildBinary] for
+// per-test builds or [NewBinary] for pre-built executables.
 package testastic

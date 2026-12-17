@@ -1,6 +1,6 @@
 # testastic
 
-A Go testing toolkit with structured document comparison (JSON, YAML, HTML) and expressive assertions.
+A Go testing toolkit with structured document comparison (JSON, YAML, HTML, plain text), expressive assertions, and coverage-instrumented process testing.
 
 ## Install
 
@@ -81,47 +81,69 @@ Expected files support template matchers for dynamic values:
 | `{{anyFloat}}` | Matches any number |
 | `{{anyBool}}` | Matches any boolean |
 | `{{anyValue}}` | Matches any value including null |
-| `{{anyUUID}}` | Matches UUID strings (RFC 4122) |
+| `{{anyUUID}}` | Matches UUID strings (RFC 4122 hex format) |
 | `{{anyDateTime}}` | Matches ISO 8601 datetime strings |
-| `{{anyURL}}` | Matches URL strings |
+| `{{anyURL}}` | Matches HTTP and HTTPS URL strings |
 | `{{ignore}}` | Skips the field during comparison |
 | `{{regex \`pattern\`}}` | Matches against a regular expression |
 | `{{oneOf "a" "b"}}` | Matches one of the specified values |
 
-### Custom Matchers
+Matchers work both as whole values and embedded inside strings across JSON, YAML, HTML, and plain text files.
 
-Scope a custom matcher to a single assertion with `WithMatcher` (recommended for parallel tests):
+### Literal `{{...}}` and Custom Delimiters
+
+For expected files that contain literal `{{...}}` syntax (such as Go templates, Helm charts, or GitHub Actions workflows), disable matcher parsing or override the delimiters:
 
 ```go
-testastic.AssertJSON(t, expected, actual,
-    testastic.WithMatcher("orderID", func(args string) (testastic.Matcher, error) {
-        return &orderIDMatcher{}, nil
-    }),
+// Treat the expected file completely literally
+testastic.AssertYAML(t, "testdata/workflow.expected.yaml", actual,
+    testastic.DisableMatchers(),
+)
+
+// Keep literal {{...}} while using [[...]] for dynamic matchers
+testastic.AssertYAML(t, "testdata/workflow.expected.yaml", actual,
+    testastic.WithDelimiters("[[", "]]"),
 )
 ```
 
-Or register a global matcher once in `TestMain` with `RegisterMatcher`:
+### Custom Matchers
+
+Register custom matchers per assertion with `WithMatcher` (or store a reusable `testastic.DocumentOption` variable in your test package):
 
 ```go
-testastic.RegisterMatcher("orderID", func(args string) (testastic.Matcher, error) {
+var withOrderID = testastic.WithMatcher("orderID", func(args string) (testastic.Matcher, error) {
     return &orderIDMatcher{}, nil
 })
+
+testastic.AssertJSON(t, expected, actual, withOrderID)
 ```
 
-Then use in expected files: `"id": "{{orderID}}"`
+Then use in expected files: `"id": "{{orderID}}"`.
+
+The runtime type passed to `Matcher.Match(actual any)` depends on the format:
+
+- `AssertJSON`: `string`, `bool`, `nil`, `json.Number`, `map[string]any`, or `[]any`
+- `AssertYAML`: `string`, `bool`, `nil`, `int64`/`uint64`/`float64`, `map[string]any`, or `[]any`
+- `AssertHTML` and `AssertFile`: `string`
+
+`Matcher.String()` is used for failure diffs and diagnostics, while `Update()` preserves the original template expression from the expected file.
 
 ## Options
 
 ### General Options
 
 ```go
-// Ignore specific fields by name or path
+// Ignore specific JSON/YAML fields by name or path
 AssertJSON(t, expected, actual, IgnoreFields("id", "timestamp"))
 AssertJSON(t, expected, actual, IgnoreFields("$.user.id"))
 
 // Ignore array order globally or at specific paths
 AssertJSON(t, expected, actual, IgnoreArrayOrder())
 AssertJSON(t, expected, actual, IgnoreArrayOrderAt("$.items", "$.tags"))
+
+// Override matcher delimiters or disable matchers
+AssertYAML(t, expected, actual, WithDelimiters("[[", "]]"))
+AssertYAML(t, expected, actual, DisableMatchers())
 
 // Add context to failure messages
 AssertJSON(t, expected, actual, WithMessage("user creation response"))
@@ -139,6 +161,7 @@ AssertHTML(t, expected, actual, PreserveWhitespace())
 AssertHTML(t, expected, actual, IgnoreChildOrder())
 AssertHTML(t, expected, actual, IgnoreChildOrderAt("html > body > ul"))
 AssertHTML(t, expected, actual, IgnoreElements("script", "style"))
+AssertHTML(t, expected, actual, IgnoreElementAt("html > body > div[1]"))
 AssertHTML(t, expected, actual, IgnoreAttributes("class", "style"))
 AssertHTML(t, expected, actual, IgnoreAttributeAt("html > body > div@id"))
 ```
@@ -366,7 +389,8 @@ workerBinary := testastic.BuildBinary(t, "./cmd/worker")
 
 proc := workerBinary.Start(t,
     testastic.ReadyCheckFunc(func(ctx context.Context) bool {
-        conn, err := net.DialTimeout("tcp", "localhost:6379", time.Second)
+        var dialer net.Dialer
+        conn, err := dialer.DialContext(ctx, "tcp", "localhost:6379")
         if err != nil {
             return false
         }
