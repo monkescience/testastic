@@ -69,7 +69,7 @@ func BuildBinary(tb testing.TB, importPath string, opts ...BuildOption) *Binary 
 
 	output, err := runGoBuild(testingContext(tb), outputPath, cfg)
 	if err != nil {
-		tb.Fatalf("testastic: go build failed:\n%s", output)
+		tb.Fatalf("testastic: %s", formatGoBuildError(err, output))
 	}
 
 	return &Binary{path: outputPath, workDir: cfg.workDir}
@@ -106,7 +106,7 @@ func BuildBinaryMain(m *testing.M, importPath string, opts ...BuildOption) *Bina
 	if err != nil {
 		_ = os.RemoveAll(buildDir)
 
-		fmt.Fprintf(os.Stderr, "testastic: go build failed:\n%s", output)
+		fmt.Fprintf(os.Stderr, "testastic: %s\n", formatGoBuildError(err, output))
 		os.Exit(1)
 	}
 
@@ -120,12 +120,16 @@ func NewBinary(binaryPath string) *Binary {
 
 // Path returns the filesystem path to the binary.
 func (b *Binary) Path() string {
+	if b == nil {
+		return ""
+	}
+
 	return b.path
 }
 
 // Cleanup removes the temporary build directory created by [BuildBinaryMain].
-// It is a no-op for binaries built with [BuildBinary] or wrapped with
-// [NewBinary].
+// It is a no-op for nil receivers, binaries built with [BuildBinary], or
+// binaries wrapped with [NewBinary].
 //
 // Call Cleanup after [testing.M.Run] returns:
 //
@@ -136,9 +140,11 @@ func (b *Binary) Path() string {
 //	    os.Exit(code)
 //	}
 func (b *Binary) Cleanup() {
-	if b.tempDir != "" {
-		_ = os.RemoveAll(b.tempDir)
+	if b == nil || b.tempDir == "" {
+		return
 	}
+
+	_ = os.RemoveAll(b.tempDir)
 }
 
 // Start launches the binary as a long-running process and waits for readiness.
@@ -348,6 +354,15 @@ func binaryOutputName(base string) string {
 	}
 
 	return base
+}
+
+func formatGoBuildError(err error, output []byte) string {
+	trimmed := strings.TrimSpace(string(output))
+	if trimmed == "" {
+		return fmt.Sprintf("go build failed: %v", err)
+	}
+
+	return fmt.Sprintf("go build failed: %v\n%s", err, trimmed)
 }
 
 func runGoBuild(ctx context.Context, outputPath string, cfg *buildConfig) ([]byte, error) {

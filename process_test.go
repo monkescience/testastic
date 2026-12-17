@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -893,5 +894,138 @@ func TestBinaryStart_validation(t *testing.T) {
 		fatal, msg := mt.result()
 		testastic.True(t, fatal)
 		testastic.Contains(t, msg, "WithShutdownTimeout must not be negative")
+	})
+
+	t.Run("rejects invalid port values", func(t *testing.T) {
+		for _, port := range []int{-1, 0, 65536} {
+			// given: an out-of-range port passed to WithPort
+			mt := newProcessMockT()
+
+			// when: starting the process with the invalid port
+			runExpectingFatal(func() {
+				testCLI.Start(mt, readyCheck, testastic.WithPort(port))
+			})
+
+			// then: Start fails fatally with a port range message
+			fatal, msg := mt.result()
+			mt.cleanup()
+
+			testastic.True(t, fatal)
+			testastic.Contains(t, msg, "WithPort must be between 1 and 65535")
+		}
+	})
+}
+
+func TestBuildBinary_ErrorWithoutStderr(t *testing.T) {
+	t.Parallel()
+
+	// given: a nonexistent working directory so exec fails before go produces output
+	mt := newProcessMockT()
+	defer mt.cleanup()
+
+	missingDir := filepath.Join(t.TempDir(), "does-not-exist")
+
+	// when: building a binary with that invalid working directory
+	runExpectingFatal(func() {
+		testastic.BuildBinary(mt, "./testdata/testcli", testastic.WithWorkDir(missingDir))
+	})
+
+	// then: the fatal error includes the underlying OS error instead of an empty message
+	fatal, msg := mt.result()
+	testastic.True(t, fatal)
+	testastic.Contains(t, msg, "go build failed:")
+	testastic.Contains(t, msg, "does-not-exist")
+}
+
+func TestBinary_NilReceiver(t *testing.T) {
+	t.Parallel()
+
+	// given: a nil *testastic.Binary pointer
+	var nilBin *testastic.Binary
+
+	// when: calling Path and Cleanup on the nil receiver
+	// then: neither panics and Path returns empty string
+	testastic.NotPanics(t, func() {
+		testastic.Equal(t, "", nilBin.Path())
+		nilBin.Cleanup()
+	})
+}
+
+func TestHTTPCheck_NormalizationAndInvalidPorts(t *testing.T) {
+	// given: a running test service on a free port
+	port := nextPort()
+	binary := testastic.BuildBinary(t, "./testdata/testservice")
+
+	// when: starting the service using HTTPCheck without a leading slash on path
+	proc := binary.Start(t,
+		testastic.HTTPCheck(port, "health"),
+		testastic.WithPort(port),
+		testastic.WithEnv(fmt.Sprintf("PORT=%d", port)),
+		testastic.WithReadyTimeout(10*time.Second),
+	)
+	defer proc.Stop()
+
+	// then: readiness succeeds and out-of-range HTTPCheck returns false
+	testastic.False(t, testastic.HTTPCheck(0, "/health").Check(t.Context()))
+	testastic.False(t, testastic.HTTPCheck(70000, "/health").Check(t.Context()))
+}
+
+func TestWaitForReady_ExitDuringBlockedCheck(t *testing.T) {
+	t.Parallel()
+
+	// given: a process that exits after 50ms while the readiness check blocks on context
+	mt := newProcessMockT()
+	defer mt.cleanup()
+
+	var entered atomic.Bool
+
+	blockingCheck := testastic.ReadyCheckFunc(func(ctx context.Context) bool {
+		entered.Store(true)
+		<-ctx.Done()
+
+		return false
+	})
+
+	started := time.Now()
+
+	// when: starting the short-lived CLI process with a long ready timeout
+	runExpectingFatal(func() {
+		testCLI.Start(mt,
+			blockingCheck,
+			testastic.WithArgs("sleep", "50ms"),
+			testastic.WithReadyTimeout(5*time.Second),
+		)
+	})
+
+	elapsed := time.Since(started)
+
+	// then: blockingCheck was active and Start failed promptly on process exit
+	fatal, msg := mt.result()
+
+	testastic.True(t, entered.Load())
+	testastic.True(t, fatal)
+	testastic.Contains(t, msg, "process exited before becoming ready")
+	testastic.Less(t, elapsed, 2*time.Second)
+}
+
+func TestWaitForReady_PropagatesCheckPanic(t *testing.T) {
+	t.Parallel()
+
+	// given: a running process and a ready check that panics
+	mt := newProcessMockT()
+	defer mt.cleanup()
+
+	panickingCheck := testastic.ReadyCheckFunc(func(context.Context) bool {
+		panic("ready check boom")
+	})
+
+	// when: starting the process
+	// then: the panic is propagated to the calling goroutine rather than crashing unrecovered
+	testastic.Panics(t, func() {
+		testCLI.Start(mt,
+			panickingCheck,
+			testastic.WithArgs("sleep", "2s"),
+			testastic.WithShutdownTimeout(100*time.Millisecond),
+		)
 	})
 }

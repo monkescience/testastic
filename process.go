@@ -3,6 +3,7 @@ package testastic
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -20,6 +21,7 @@ const (
 	defaultReadyInterval   = 100 * time.Millisecond
 	defaultShutdownTimeout = 5 * time.Second
 	httpCheckTimeout       = 1 * time.Second
+	maxTCPPort             = 65535
 )
 
 // ReadyChecker determines whether a process is ready to accept work.
@@ -44,6 +46,16 @@ func (f ReadyCheckFunc) Check(ctx context.Context) bool {
 // returns a 2xx status code. The endpoint is constructed as
 // http://localhost:<port><path> (e.g., HTTPCheck(8080, "/health")).
 func HTTPCheck(port int, path string) ReadyChecker {
+	if port <= 0 || port > maxTCPPort {
+		return ReadyCheckFunc(func(context.Context) bool {
+			return false
+		})
+	}
+
+	if path != "" && !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+
 	url := fmt.Sprintf("http://localhost:%d%s", port, path)
 	client := &http.Client{Timeout: httpCheckTimeout}
 
@@ -58,6 +70,7 @@ func HTTPCheck(port int, path string) ReadyChecker {
 			return false
 		}
 
+		_, _ = io.Copy(io.Discard, resp.Body)
 		_ = resp.Body.Close()
 
 		return resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices
@@ -105,6 +118,7 @@ type processConfig struct {
 	args            []string
 	env             []string
 	port            int
+	portSet         bool
 	readyCheck      ReadyChecker
 	readyTimeout    time.Duration
 	readyInterval   time.Duration
@@ -133,6 +147,7 @@ type portOption struct{ port int }
 
 func (o portOption) applyProcess(c *processConfig) {
 	c.port = o.port
+	c.portSet = true
 }
 
 type readyTimeoutOption struct{ duration time.Duration }
@@ -296,7 +311,21 @@ func defaultWorkDir() string {
 		return ""
 	}
 
-	return filepath.Dir(file)
+	return resolveWorkDir(file)
+}
+
+func resolveWorkDir(callerFile string) string {
+	dir := filepath.Dir(callerFile)
+	if !filepath.IsAbs(dir) {
+		return ""
+	}
+
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		return ""
+	}
+
+	return dir
 }
 
 func startProcess(ctx context.Context, tb testing.TB, cfg *processConfig) *Process {
@@ -421,6 +450,10 @@ func validateProcessConfig(tb testing.TB, cfg *processConfig) {
 		}
 	}
 
+	if cfg.portSet && (cfg.port <= 0 || cfg.port > maxTCPPort) {
+		tb.Fatalf("testastic: WithPort must be between 1 and %d, got %d", maxTCPPort, cfg.port)
+	}
+
 	if cfg.readyTimeout < 0 {
 		tb.Fatalf("testastic: WithReadyTimeout must not be negative")
 	}
@@ -485,6 +518,38 @@ func setupCoverDir(tb testing.TB, coverDir string) string {
 	return coverDir
 }
 
+type readyCheckResult struct {
+	ready      bool
+	panicValue any
+	panicked   bool
+	returned   bool
+}
+
+func runReadyCheck(ctx context.Context, checker ReadyChecker) <-chan readyCheckResult {
+	ready := make(chan readyCheckResult, 1)
+
+	go func() {
+		result := readyCheckResult{}
+
+		defer func() {
+			ready <- result
+		}()
+
+		func() {
+			defer func() {
+				result.panicValue = recover()
+			}()
+
+			result.ready = checker.Check(ctx)
+			result.returned = true
+		}()
+
+		result.panicked = !result.returned
+	}()
+
+	return ready
+}
+
 func waitForReady(ctx context.Context, tb testing.TB, proc *Process, cfg *processConfig) {
 	tb.Helper()
 
@@ -492,37 +557,32 @@ func waitForReady(ctx context.Context, tb testing.TB, proc *Process, cfg *proces
 	defer cancel()
 
 	ticker := time.NewTicker(cfg.readyInterval)
-
 	defer ticker.Stop()
 
 	for {
-		select {
-		case <-proc.exited:
-			tb.Fatalf(
-				"testastic: process exited before becoming ready\nstdout:\n%s\nstderr:\n%s",
-				proc.stdout.String(), proc.stderr.String(),
-			)
-
+		if processExitedBeforeReady(tb, proc) {
 			return
-		default:
 		}
 
-		ready := make(chan bool, 1)
-
-		go func() {
-			ready <- cfg.readyCheck.Check(readyCtx)
-		}()
-
 		select {
-		case isReady := <-ready:
-			if isReady {
+		case res := <-runReadyCheck(readyCtx, cfg.readyCheck):
+			if res.panicked {
+				panic(res.panicValue)
+			}
+
+			if !res.returned {
+				runtime.Goexit()
+			}
+
+			if res.ready {
 				return
 			}
+		case <-proc.exited:
+			reportProcessExitedBeforeReady(tb, proc)
+
+			return
 		case <-readyCtx.Done():
-			tb.Fatalf(
-				"testastic: process not ready after %v\nstdout:\n%s\nstderr:\n%s",
-				cfg.readyTimeout, proc.stdout.String(), proc.stderr.String(),
-			)
+			reportProcessNotReady(tb, proc, cfg.readyTimeout)
 
 			return
 		}
@@ -530,19 +590,42 @@ func waitForReady(ctx context.Context, tb testing.TB, proc *Process, cfg *proces
 		select {
 		case <-ticker.C:
 		case <-readyCtx.Done():
-			tb.Fatalf(
-				"testastic: process not ready after %v\nstdout:\n%s\nstderr:\n%s",
-				cfg.readyTimeout, proc.stdout.String(), proc.stderr.String(),
-			)
+			reportProcessNotReady(tb, proc, cfg.readyTimeout)
 
 			return
 		case <-proc.exited:
-			tb.Fatalf(
-				"testastic: process exited before becoming ready\nstdout:\n%s\nstderr:\n%s",
-				proc.stdout.String(), proc.stderr.String(),
-			)
+			reportProcessExitedBeforeReady(tb, proc)
 
 			return
 		}
 	}
+}
+
+func processExitedBeforeReady(tb testing.TB, proc *Process) bool {
+	tb.Helper()
+
+	select {
+	case <-proc.exited:
+		reportProcessExitedBeforeReady(tb, proc)
+
+		return true
+	default:
+		return false
+	}
+}
+
+func reportProcessExitedBeforeReady(tb testing.TB, proc *Process) {
+	tb.Helper()
+	tb.Fatalf(
+		"testastic: process exited before becoming ready\nstdout:\n%s\nstderr:\n%s",
+		proc.stdout.String(), proc.stderr.String(),
+	)
+}
+
+func reportProcessNotReady(tb testing.TB, proc *Process, timeout time.Duration) {
+	tb.Helper()
+	tb.Fatalf(
+		"testastic: process not ready after %v\nstdout:\n%s\nstderr:\n%s",
+		timeout, proc.stdout.String(), proc.stderr.String(),
+	)
 }

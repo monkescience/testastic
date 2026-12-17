@@ -67,6 +67,43 @@ func TestCollectSubprocessCoverage(t *testing.T) {
 		// then: coverage conversion failure fails the run
 		Equal(t, 1, code)
 	})
+
+	t.Run("rejects empty outputPath without running tests", func(t *testing.T) {
+		// given: a run callback that should not execute when outputPath is empty
+		ran := false
+
+		// when: collecting coverage with an empty output path
+		code := collectSubprocessCoverage(func() int {
+			ran = true
+
+			return 0
+		}, "   ")
+
+		// then: it returns exit code 1 without invoking run
+		Equal(t, 1, code)
+		False(t, ran)
+	})
+
+	t.Run("resets sharedCoverDir and removes temp dir on panic", func(t *testing.T) {
+		// given: a run callback that records the shared coverage dir and panics
+		var createdDir string
+
+		// when: collectSubprocessCoverage runs and panics
+		Panics(t, func() {
+			collectSubprocessCoverage(func() int {
+				createdDir = getSharedCoverDir()
+
+				panic("boom")
+			}, filepath.Join(t.TempDir(), "coverage.out"))
+		})
+
+		// then: sharedCoverDir is cleared and the temporary directory is removed
+		Equal(t, "", getSharedCoverDir())
+		NotEqual(t, "", createdDir)
+
+		_, statErr := os.Stat(createdDir)
+		True(t, os.IsNotExist(statErr))
+	})
 }
 
 func TestSetupCoverDir_sharedDir(t *testing.T) {
@@ -141,5 +178,49 @@ func TestSetupCoverDir_sharedDir(t *testing.T) {
 		// then: a temp coverage directory is created
 		Contains(t, result, "coverage")
 		NotEqual(t, "", result)
+	})
+}
+
+func TestResolveWorkDir(t *testing.T) {
+	t.Parallel()
+
+	t.Run("returns empty string for trimpath-style relative caller paths", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a virtual module-relative caller path produced by -trimpath
+		callerFile := "github.com/monkescience/testastic/process_test.go"
+
+		// when: resolving the working directory
+		got := resolveWorkDir(callerFile)
+
+		// then: it falls back to empty string to inherit the process cwd
+		Equal(t, "", got)
+	})
+
+	t.Run("returns empty string when caller directory does not exist", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an absolute caller file path inside a missing directory
+		callerFile := filepath.Join(t.TempDir(), "missing", "process_test.go")
+
+		// when: resolving the working directory
+		got := resolveWorkDir(callerFile)
+
+		// then: it falls back to empty string
+		Equal(t, "", got)
+	})
+
+	t.Run("returns directory for an existing absolute caller path", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an absolute caller file path inside an existing directory
+		dir := t.TempDir()
+		callerFile := filepath.Join(dir, "process_test.go")
+
+		// when: resolving the working directory
+		got := resolveWorkDir(callerFile)
+
+		// then: it returns the existing directory path
+		Equal(t, dir, got)
 	})
 }

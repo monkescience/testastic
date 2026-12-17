@@ -66,12 +66,24 @@ func CollectSubprocessCoverage(m *testing.M, outputPath string) int {
 }
 
 func collectSubprocessCoverage(run func() int, outputPath string) int {
+	if strings.TrimSpace(outputPath) == "" {
+		fmt.Fprintf(os.Stderr, "testastic: CollectSubprocessCoverage requires a non-empty outputPath\n")
+
+		return 1
+	}
+
 	dir, err := os.MkdirTemp("", "testastic-coverage-*")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "testastic: failed to create shared coverage directory: %v\n", err)
 
 		return 1
 	}
+
+	defer func() {
+		setSharedCoverDir("")
+
+		_ = os.RemoveAll(dir)
+	}()
 
 	setSharedCoverDir(dir)
 
@@ -85,10 +97,6 @@ func collectSubprocessCoverage(run func() int, outputPath string) int {
 			code = 1
 		}
 	}
-
-	_ = os.RemoveAll(dir)
-
-	setSharedCoverDir("")
 
 	return code
 }
