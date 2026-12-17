@@ -327,14 +327,14 @@ func RequireEventuallyEqual[T comparable](
 
 // RequireEventuallyNil is the fatal counterpart to [EventuallyNil].
 // It stops the test immediately if getValue does not return nil before timeout.
-func RequireEventuallyNil(tb testing.TB, getValue func() any, timeout time.Duration, opts ...EventuallyOption) {
+func RequireEventuallyNil[T any](tb testing.TB, getValue func() T, timeout time.Duration, opts ...EventuallyOption) {
 	tb.Helper()
 	EventuallyNil(fatalTB{tb}, getValue, timeout, opts...)
 }
 
 // RequireEventuallyNotNil is the fatal counterpart to [EventuallyNotNil].
 // It stops the test immediately if getValue does not return a non-nil value before timeout.
-func RequireEventuallyNotNil(tb testing.TB, getValue func() any, timeout time.Duration, opts ...EventuallyOption) {
+func RequireEventuallyNotNil[T any](tb testing.TB, getValue func() T, timeout time.Duration, opts ...EventuallyOption) {
 	tb.Helper()
 	EventuallyNotNil(fatalTB{tb}, getValue, timeout, opts...)
 }

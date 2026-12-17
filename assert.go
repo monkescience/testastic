@@ -457,7 +457,16 @@ func Matches(tb testing.TB, value any, pattern string, opts ...AssertOption) {
 func Panics(tb testing.TB, fn func(), opts ...AssertOption) {
 	tb.Helper()
 
-	if !didPanic(fn) {
+	if fn == nil {
+		tb.Fatalf(
+			"testastic: assertion failed\n\n  Panics\n    error: fn must not be nil%s",
+			formatFailureMessage(opts),
+		)
+
+		return
+	}
+
+	if panicked, _ := didPanic(fn); !panicked {
 		fail(tb, "Panics", "function to panic", "no panic", opts)
 	}
 }
@@ -470,18 +479,29 @@ func Panics(tb testing.TB, fn func(), opts ...AssertOption) {
 func NotPanics(tb testing.TB, fn func(), opts ...AssertOption) {
 	tb.Helper()
 
-	if didPanic(fn) {
-		fail(tb, "NotPanics", "no panic", "function panicked", opts)
+	if fn == nil {
+		tb.Fatalf(
+			"testastic: assertion failed\n\n  NotPanics\n    error: fn must not be nil%s",
+			formatFailureMessage(opts),
+		)
+
+		return
+	}
+
+	if panicked, recovered := didPanic(fn); panicked {
+		fail(tb, "NotPanics", "no panic", fmt.Sprintf("panicked with: %v", recovered), opts)
 	}
 }
 
-// didPanic returns true if the function panics when called.
-func didPanic(fn func()) bool {
+// didPanic reports whether fn panicked and returns the recovered value.
+func didPanic(fn func()) (bool, any) {
 	panicked := true
+
+	var recovered any
 
 	func() {
 		defer func() {
-			_ = recover()
+			recovered = recover()
 		}()
 
 		fn()
@@ -489,7 +509,7 @@ func didPanic(fn func()) bool {
 		panicked = false
 	}()
 
-	return panicked
+	return panicked, recovered
 }
 
 // isNil checks if a value is nil, handling interface nil correctly.

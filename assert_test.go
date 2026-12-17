@@ -1157,6 +1157,20 @@ func TestPanics(t *testing.T) {
 			t.Error("expected Panics to fail")
 		}
 	})
+
+	t.Run("nil function fails fatally", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a nil function passed to Panics
+		mt := &mockT{}
+
+		// when: asserting Panics with nil
+		testastic.Panics(mt, nil)
+
+		// then: it fails fatally instead of passing on nil dereference
+		testastic.True(t, mt.fatal)
+		testastic.Contains(t, mt.message, "fn must not be nil")
+	})
 }
 
 func TestNotPanics(t *testing.T) {
@@ -1171,10 +1185,10 @@ func TestNotPanics(t *testing.T) {
 		testastic.NotPanics(t, func() {})
 	})
 
-	t.Run("fail", func(t *testing.T) {
+	t.Run("fail includes recovered panic value", func(t *testing.T) {
 		t.Parallel()
 
-		// given: a function that panics
+		// given: a function that panics with a diagnostic value
 		mt := &mockT{}
 
 		// when: asserting not panics
@@ -1182,10 +1196,23 @@ func TestNotPanics(t *testing.T) {
 			panic("boom")
 		})
 
-		// then: the test fails
-		if !mt.failed {
-			t.Error("expected NotPanics to fail")
-		}
+		// then: the test fails and includes the recovered value
+		testastic.True(t, mt.failed)
+		testastic.Contains(t, mt.message, "boom")
+	})
+
+	t.Run("nil function fails fatally", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a nil function passed to NotPanics
+		mt := &mockT{}
+
+		// when: asserting NotPanics with nil
+		testastic.NotPanics(mt, nil)
+
+		// then: it fails fatally with caller misuse error
+		testastic.True(t, mt.fatal)
+		testastic.Contains(t, mt.message, "fn must not be nil")
 	})
 }
 

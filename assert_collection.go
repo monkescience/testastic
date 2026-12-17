@@ -114,6 +114,7 @@ func SliceNotContains[T comparable](tb testing.TB, slice []T, element T, opts ..
 }
 
 // SliceEqual asserts that two slices are equal (same length and elements in same order).
+// A nil slice and an empty slice are treated as equal (unlike [DeepEqual]).
 func SliceEqual[T comparable](tb testing.TB, expected, actual []T, opts ...AssertOption) {
 	tb.Helper()
 
@@ -199,6 +200,7 @@ func MapNotHasValue[K comparable, V comparable](tb testing.TB, m map[K]V, value 
 }
 
 // MapEqual asserts that two maps have the same keys and values using == comparison.
+// A nil map and an empty map are treated as equal (unlike [DeepEqual]).
 // Reports the first differing key in deterministic sorted order.
 func MapEqual[K comparable, V comparable](tb testing.TB, expected, actual map[K]V, opts ...AssertOption) {
 	tb.Helper()

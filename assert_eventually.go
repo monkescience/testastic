@@ -63,9 +63,7 @@ func WithInterval(d time.Duration) EventuallyOption {
 }
 
 func newEventuallyConfig(opts ...EventuallyOption) *eventuallyConfig {
-	cfg := &eventuallyConfig{
-		Interval: defaultEventuallyInterval,
-	}
+	cfg := &eventuallyConfig{}
 
 	for _, opt := range opts {
 		if opt != nil {
@@ -73,32 +71,45 @@ func newEventuallyConfig(opts ...EventuallyOption) *eventuallyConfig {
 		}
 	}
 
-	if cfg.Interval <= 0 {
-		cfg.Interval = defaultEventuallyInterval
-	}
-
 	return cfg
 }
 
-// eventually is the core retry logic shared by all Eventually variants.
-func eventually(
-	tb testing.TB, name string, condition func() bool, timeout time.Duration, cfg *eventuallyConfig,
-) {
-	tb.Helper()
-
-	eventuallyWithValue(tb, name, condition, func(v bool) bool { return v }, func(bool) string { return "" }, timeout, cfg)
-}
-
-// eventuallyWithValue is a generic retry helper that captures the last value for error formatting.
-func eventuallyWithValue[T any](
-	tb testing.TB, name string, getValue func() T, condition func(T) bool,
-	formatFailure func(lastValue T) string, timeout time.Duration, cfg *eventuallyConfig,
-) {
+func validateEventuallyConfig(tb testing.TB, name string, timeout time.Duration, cfg *eventuallyConfig) bool {
 	tb.Helper()
 
 	if timeout <= 0 {
 		reportEventuallyInvalidTimeout(tb, name, timeout, cfg.Message)
 
+		return false
+	}
+
+	if cfg.Interval < 0 {
+		reportEventuallyInvalidInterval(tb, name, cfg.Interval, cfg.Message)
+
+		return false
+	}
+
+	if cfg.Interval == 0 {
+		cfg.Interval = defaultEventuallyInterval
+	}
+
+	return true
+}
+
+// eventuallyWithValue is a generic retry helper that captures the last value for error formatting.
+func eventuallyWithValue[T any](
+	tb testing.TB, name string, getValue func() T, condition func(T) bool,
+	formatFailure func(lastValue T, hasValue bool) string, timeout time.Duration, cfg *eventuallyConfig,
+) {
+	tb.Helper()
+
+	if getValue == nil {
+		reportEventuallyNilCallback(tb, name, cfg.Message)
+
+		return
+	}
+
+	if !validateEventuallyConfig(tb, name, timeout, cfg) {
 		return
 	}
 
@@ -107,31 +118,30 @@ func eventuallyWithValue[T any](
 
 func pollEventuallyWithValue[T any](
 	tb testing.TB, name string, getValue func() T, condition func(T) bool,
-	formatFailure func(lastValue T) string, timeout time.Duration, cfg *eventuallyConfig,
+	formatFailure func(lastValue T, hasValue bool) string, timeout time.Duration, cfg *eventuallyConfig,
 ) {
 	tb.Helper()
 
-	var lastValue T
-
-	results := make(chan eventuallyCheckResult[T])
 	done := make(chan struct{})
-
 	defer close(done)
 
-	checking := true
+	var (
+		lastValue T
+		hasValue  bool
+		ticks     <-chan time.Time
+	)
 
-	// Start the timer before the first check so it bounds the whole assertion.
+	results := make(chan eventuallyCheckResult[T])
+	checking := true
 	deadline := time.Now().Add(timeout)
 
 	timer := time.NewTimer(time.Until(deadline))
 	defer timer.Stop()
 
 	ticker := time.NewTicker(cfg.Interval)
-
-	ticker.Stop()
 	defer ticker.Stop()
 
-	var ticks <-chan time.Time
+	ticker.Stop()
 
 	currentCheck := launchEventuallyCheck(getValue, results, done, deadline)
 
@@ -140,7 +150,7 @@ func pollEventuallyWithValue[T any](
 		case result := <-results:
 			checking = false
 
-			if eventuallyResultMatches(result, &lastValue, condition) {
+			if eventuallyResultMatches(result, &lastValue, &hasValue, condition) {
 				return
 			}
 
@@ -157,11 +167,11 @@ func pollEventuallyWithValue[T any](
 		case <-timer.C:
 			currentCheck.cancel()
 
-			if availableEventuallyResultMatches(results, &lastValue, condition) {
+			if availableEventuallyResultMatches(results, &lastValue, &hasValue, condition) {
 				return
 			}
 
-			reportEventuallyTimeout(tb, name, lastValue, formatFailure, timeout, cfg.Message)
+			reportEventuallyTimeout(tb, name, lastValue, hasValue, formatFailure, timeout, cfg.Message)
 
 			return
 		}
@@ -224,7 +234,7 @@ func runEventuallyCheck[T any](
 }
 
 func eventuallyResultMatches[T any](
-	result eventuallyCheckResult[T], lastValue *T, condition func(T) bool,
+	result eventuallyCheckResult[T], lastValue *T, hasValue *bool, condition func(T) bool,
 ) bool {
 	if result.panicked {
 		panic(result.panicValue)
@@ -235,33 +245,51 @@ func eventuallyResultMatches[T any](
 	}
 
 	*lastValue = result.value
+	*hasValue = true
 
 	return condition(result.value)
 }
 
 func availableEventuallyResultMatches[T any](
-	results <-chan eventuallyCheckResult[T], lastValue *T, condition func(T) bool,
+	results <-chan eventuallyCheckResult[T], lastValue *T, hasValue *bool, condition func(T) bool,
 ) bool {
 	select {
 	case result := <-results:
-		return eventuallyResultMatches(result, lastValue, condition)
+		return eventuallyResultMatches(result, lastValue, hasValue, condition)
 	default:
 		return false
 	}
 }
 
-func reportEventuallyInvalidTimeout(tb testing.TB, name string, timeout time.Duration, message string) {
-	tb.Helper()
-
-	if message != "" {
-		message = "\n    message:  " + message
+func formatEventuallyMessage(message string) string {
+	if message == "" {
+		return ""
 	}
 
-	tb.Errorf(
+	return "\n    message:  " + message
+}
+
+func reportEventuallyNilCallback(tb testing.TB, name, message string) {
+	tb.Helper()
+	tb.Fatalf(
+		"testastic: assertion failed\n\n  %s\n    error: callback must not be nil%s",
+		name, formatEventuallyMessage(message),
+	)
+}
+
+func reportEventuallyInvalidTimeout(tb testing.TB, name string, timeout time.Duration, message string) {
+	tb.Helper()
+	tb.Fatalf(
 		"testastic: assertion failed\n\n  %s\n    timeout must be greater than zero, got %v%s",
-		name,
-		timeout,
-		message,
+		name, timeout, formatEventuallyMessage(message),
+	)
+}
+
+func reportEventuallyInvalidInterval(tb testing.TB, name string, interval time.Duration, message string) {
+	tb.Helper()
+	tb.Fatalf(
+		"testastic: assertion failed\n\n  %s\n    interval must not be negative, got %v%s",
+		name, interval, formatEventuallyMessage(message),
 	)
 }
 
@@ -269,19 +297,15 @@ func reportEventuallyTimeout[T any](
 	tb testing.TB,
 	name string,
 	lastValue T,
-	formatFailure func(lastValue T) string,
+	hasValue bool,
+	formatFailure func(lastValue T, hasValue bool) string,
 	timeout time.Duration,
 	message string,
 ) {
 	tb.Helper()
-
-	if message != "" {
-		message = "\n    message:  " + message
-	}
-
 	tb.Errorf(
 		"testastic: assertion failed\n\n  %s%s\n    timed out after %v%s",
-		name, formatFailure(lastValue), timeout, message,
+		name, formatFailure(lastValue, hasValue), timeout, formatEventuallyMessage(message),
 	)
 }
 
@@ -303,7 +327,16 @@ func Eventually(tb testing.TB, condition func() bool, timeout time.Duration, opt
 	tb.Helper()
 
 	cfg := newEventuallyConfig(opts...)
-	eventually(tb, "Eventually", condition, timeout, cfg)
+
+	eventuallyWithValue(
+		tb,
+		"Eventually",
+		condition,
+		func(v bool) bool { return v },
+		func(_ bool, _ bool) string { return "" },
+		timeout,
+		cfg,
+	)
 }
 
 // EventuallyFalse retries until condition returns false.
@@ -318,7 +351,16 @@ func EventuallyFalse(tb testing.TB, condition func() bool, timeout time.Duration
 	tb.Helper()
 
 	cfg := newEventuallyConfig(opts...)
-	eventually(tb, "EventuallyFalse", func() bool { return !condition() }, timeout, cfg)
+
+	eventuallyWithValue(
+		tb,
+		"EventuallyFalse",
+		condition,
+		func(v bool) bool { return !v },
+		func(_ bool, _ bool) string { return "" },
+		timeout,
+		cfg,
+	)
 }
 
 // EventuallyEqual retries until expected equals the result of getValue.
@@ -341,7 +383,11 @@ func EventuallyEqual[T comparable](
 		"EventuallyEqual",
 		getValue,
 		func(v T) bool { return v == expected },
-		func(lastValue T) string {
+		func(lastValue T, hasValue bool) string {
+			if !hasValue {
+				return "\n    expected: " + red(formatVal(expected)) + "\n    actual:   no check completed before timeout"
+			}
+
 			return "\n    expected: " + red(formatVal(expected)) + "\n    actual:   " + green(formatVal(lastValue))
 		},
 		timeout,
@@ -354,14 +400,29 @@ func EventuallyEqual[T comparable](
 //
 // Example:
 //
-//	testastic.EventuallyNil(t, func() any {
+//	testastic.EventuallyNil(t, func() *Item {
 //	    return cache.Get("key")
 //	}, 2*time.Second)
-func EventuallyNil(tb testing.TB, getValue func() any, timeout time.Duration, opts ...EventuallyOption) {
+func EventuallyNil[T any](tb testing.TB, getValue func() T, timeout time.Duration, opts ...EventuallyOption) {
 	tb.Helper()
 
 	cfg := newEventuallyConfig(opts...)
-	eventually(tb, "EventuallyNil", func() bool { return isNil(getValue()) }, timeout, cfg)
+
+	eventuallyWithValue(
+		tb,
+		"EventuallyNil",
+		getValue,
+		func(v T) bool { return isNil(v) },
+		func(lastValue T, hasValue bool) string {
+			if !hasValue {
+				return "\n    expected: " + red("nil") + "\n    actual:   no check completed before timeout"
+			}
+
+			return "\n    expected: " + red("nil") + "\n    actual:   " + green(formatVal(lastValue))
+		},
+		timeout,
+		cfg,
+	)
 }
 
 // EventuallyNotNil retries until getValue returns a non-nil value.
@@ -369,14 +430,29 @@ func EventuallyNil(tb testing.TB, getValue func() any, timeout time.Duration, op
 //
 // Example:
 //
-//	testastic.EventuallyNotNil(t, func() any {
+//	testastic.EventuallyNotNil(t, func() *Item {
 //	    return cache.Get("key")
 //	}, 2*time.Second)
-func EventuallyNotNil(tb testing.TB, getValue func() any, timeout time.Duration, opts ...EventuallyOption) {
+func EventuallyNotNil[T any](tb testing.TB, getValue func() T, timeout time.Duration, opts ...EventuallyOption) {
 	tb.Helper()
 
 	cfg := newEventuallyConfig(opts...)
-	eventually(tb, "EventuallyNotNil", func() bool { return !isNil(getValue()) }, timeout, cfg)
+
+	eventuallyWithValue(
+		tb,
+		"EventuallyNotNil",
+		getValue,
+		func(v T) bool { return !isNil(v) },
+		func(_ T, hasValue bool) string {
+			if !hasValue {
+				return "\n    expected: " + red("not nil") + "\n    actual:   no check completed before timeout"
+			}
+
+			return "\n    expected: " + red("not nil") + "\n    actual:   " + green("nil")
+		},
+		timeout,
+		cfg,
+	)
 }
 
 // EventuallyNoError retries until getErr returns nil.
@@ -398,7 +474,11 @@ func EventuallyNoError(tb testing.TB, getErr func() error, timeout time.Duration
 		"EventuallyNoError",
 		getErr,
 		func(err error) bool { return err == nil },
-		func(lastErr error) string {
+		func(lastErr error, hasValue bool) string {
+			if !hasValue {
+				return "\n    no check completed before timeout"
+			}
+
 			errStr := "nil"
 			if lastErr != nil {
 				errStr = lastErr.Error()
@@ -423,5 +503,14 @@ func EventuallyError(tb testing.TB, getErr func() error, timeout time.Duration, 
 	tb.Helper()
 
 	cfg := newEventuallyConfig(opts...)
-	eventually(tb, "EventuallyError", func() bool { return getErr() != nil }, timeout, cfg)
+
+	eventuallyWithValue(
+		tb,
+		"EventuallyError",
+		getErr,
+		func(err error) bool { return err != nil },
+		func(_ error, _ bool) string { return "" },
+		timeout,
+		cfg,
+	)
 }

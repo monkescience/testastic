@@ -2,6 +2,7 @@ package testastic_test
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
@@ -207,9 +208,9 @@ func TestEventually(t *testing.T) {
 			return true
 		}, 0, testastic.WithMessage("invalid timeout context"))
 
-		// then: the invalid timeout failure includes the message
-		if !mt.failed {
-			t.Fatal("expected Eventually to fail")
+		// then: the invalid timeout fails fatally and includes the message
+		if !mt.failed || !mt.fatal {
+			t.Fatal("expected Eventually to fail fatally")
 		}
 
 		if !strings.Contains(mt.message, "timeout must be greater than zero") {
@@ -219,6 +220,119 @@ func TestEventually(t *testing.T) {
 		if !strings.Contains(mt.message, "\n    message:  invalid timeout context") {
 			t.Errorf("expected message on invalid timeout, got: %s", mt.message)
 		}
+	})
+
+	t.Run("negative interval fails fatally", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a negative polling interval
+		mt := &mockT{}
+
+		// when: calling Eventually with a negative interval
+		testastic.Eventually(mt, func() bool { return true }, time.Second,
+			testastic.WithInterval(-10*time.Millisecond),
+			testastic.WithMessage("bad interval"),
+		)
+
+		// then: it fails fatally with an interval error and custom message
+		testastic.True(t, mt.fatal)
+		testastic.Contains(t, mt.message, "interval must not be negative")
+		testastic.Contains(t, mt.message, "bad interval")
+	})
+
+	t.Run("nil callback fails fatally", func(t *testing.T) {
+		t.Parallel()
+
+		// given: nil callbacks for all Eventually variants
+		mtCond := &mockT{}
+		mtFalse := &mockT{}
+		mtEqual := &mockT{}
+		mtNil := &mockT{}
+		mtNotNil := &mockT{}
+		mtNoErr := &mockT{}
+		mtErr := &mockT{}
+
+		// when: calling each Eventually variant with a nil callback
+		testastic.Eventually(mtCond, nil, time.Second)
+		testastic.EventuallyFalse(mtFalse, nil, time.Second)
+		testastic.EventuallyEqual(mtEqual, 1, nil, time.Second)
+		testastic.EventuallyNil[*int](mtNil, nil, time.Second)
+		testastic.EventuallyNotNil[*int](mtNotNil, nil, time.Second)
+		testastic.EventuallyNoError(mtNoErr, nil, time.Second)
+		testastic.EventuallyError(mtErr, nil, time.Second)
+
+		// then: each fails fatally with a nil callback message
+		for _, mt := range []*mockT{mtCond, mtFalse, mtEqual, mtNil, mtNotNil, mtNoErr, mtErr} {
+			testastic.True(t, mt.fatal)
+			testastic.Contains(t, mt.message, "callback must not be nil")
+		}
+	})
+
+	t.Run("typed EventuallyNil and EventuallyNotNil accept typed getters and report last value", func(t *testing.T) {
+		t.Parallel()
+
+		// given: typed pointer getters returning nil and non-nil pointers
+		val := 42
+
+		var nilPtr *int
+
+		mtNilFail := &mockT{}
+
+		// when: asserting with typed getters directly
+		testastic.EventuallyNil(t, func() *int { return nilPtr }, 50*time.Millisecond)
+		testastic.EventuallyNotNil(t, func() *int { return &val }, 50*time.Millisecond)
+		testastic.RequireEventuallyNil(t, func() *int { return nilPtr }, 50*time.Millisecond)
+		testastic.RequireEventuallyNotNil(t, func() *int { return &val }, 50*time.Millisecond)
+		testastic.EventuallyNil(mtNilFail, func() *int { return &val }, 30*time.Millisecond,
+			testastic.WithInterval(10*time.Millisecond))
+
+		// then: matching assertions pass and timeout reports expected nil with the last non-nil value
+		testastic.True(t, mtNilFail.failed)
+		testastic.Contains(t, mtNilFail.message, "expected:")
+		testastic.Contains(t, mtNilFail.message, fmt.Sprintf("%v", &val))
+		testastic.NotContains(t, mtNilFail.message, "no check completed")
+	})
+
+	t.Run("blocking first check reports incomplete check instead of zero value", func(t *testing.T) {
+		t.Parallel()
+
+		// given: callbacks that block longer than the assertion timeout
+		release := make(chan struct{})
+		defer close(release)
+
+		mtEqual := &mockT{}
+		mtNoErr := &mockT{}
+		mtNil := &mockT{}
+		mtNotNil := &mockT{}
+
+		// when: EventuallyEqual, EventuallyNoError, EventuallyNil, and EventuallyNotNil time out before first completion
+		testastic.EventuallyEqual(mtEqual, 0, func() int {
+			<-release
+
+			return 1
+		}, 20*time.Millisecond)
+		testastic.EventuallyNoError(mtNoErr, func() error {
+			<-release
+
+			return errors.New("late")
+		}, 20*time.Millisecond)
+		testastic.EventuallyNil(mtNil, func() *int {
+			<-release
+
+			return nil
+		}, 20*time.Millisecond)
+		testastic.EventuallyNotNil(mtNotNil, func() *int {
+			<-release
+
+			return nil
+		}, 20*time.Millisecond)
+
+		// then: each reports that no check completed rather than printing misleading zero values
+		testastic.Contains(t, mtEqual.message, "no check completed before timeout")
+		testastic.Contains(t, mtNoErr.message, "no check completed before timeout")
+		testastic.NotContains(t, mtNoErr.message, "last error: nil")
+		testastic.Contains(t, mtNil.message, "no check completed before timeout")
+		testastic.Contains(t, mtNotNil.message, "no check completed before timeout")
 	})
 }
 
