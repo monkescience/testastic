@@ -1,5 +1,95 @@
 # Changelog
 
+## [v0.5.0](https://github.com/monkescience/testastic/compare/v0.4.8...v0.5.0) (2026-12-18)
+
+### ⚠ BREAKING CHANGES
+
+- **matcher:** drop RegisterMatcher, add delimiters, and fix engines ([ba5ffd4](https://github.com/monkescience/testastic/commit/ba5ffd4566139dc1e65f9b28255d391e0b38b9a6))
+  > - Removed the global `RegisterMatcher` function. Pass custom matchers per assertion with `WithMatcher(name, factory)` instead:
+  >
+  > ```go
+  > // Before
+  > testastic.RegisterMatcher("currency", currencyFactory)
+  > testastic.AssertJSON(t, "expected.json", actual)
+  >
+  > // After
+  > testastic.AssertJSON(t, "expected.json", actual,
+  > 	testastic.WithMatcher("currency", currencyFactory),
+  > )
+  > ```
+  >
+  > - `IgnoreFields` is now scoped to `AssertJSON` and `AssertYAML` only. On `AssertHTML`, replace `IgnoreFields` with `IgnoreElements(tags...)` or the new `IgnoreElementAt(paths...)` option.
+  > - Unregistered `-update` command-line arguments are no longer read from `os.Args`. Set `TESTASTIC_UPDATE=true`, register a `-update` flag, or pass `testastic.Update()` instead.
+  > - Matchers placed in JSON object keys or YAML map keys, and trailing invalid tokens inside `{{regex ...}}` or `{{oneOf ...}}`, now fail with a parse error instead of matching literally or silently ignoring extra tokens.
+  > - Added `DisableMatchers()` and `WithDelimiters(left, right)` for asserting files that contain literal `{{...}}` template syntax.
+- **process:** validate port bounds, readiness checks, and workdir ([643336f](https://github.com/monkescience/testastic/commit/643336fdff5272df243b4c4ba08b60ea1bf0d28e))
+  > - `WithPort` now fails the test fatally when given a port outside `1..65535` instead of silently leaving `Process.URL()` empty.
+  > - `HTTPCheck` now fails when given a port outside `1..65535` and automatically prepends a leading `/` to paths that omit it.
+  > - `RunWithCoverage` now fails before running tests when `outputPath` is empty or whitespace.
+- **assert:** make EventuallyNil generic and fail fatally on misuse ([146063d](https://github.com/monkescience/testastic/commit/146063dc29b3f61527877e114e2b06225cb64598))
+  > - `EventuallyNil`, `EventuallyNotNil`, `RequireEventuallyNil`, and `RequireEventuallyNotNil` are now generic (`func[T any](tb testing.TB, getValue func() T, timeout time.Duration, opts ...EventuallyOption)`), allowing typed getters without `func() any` wrappers. Update any function-value references that expect the non-generic signature.
+  > - `Panics` and `NotPanics` now fail fatally on a `nil` callback instead of panicking or silently passing.
+  > - `Eventually*` helpers now fail fatally when given a `nil` callback, a non-positive timeout, or a negative `WithInterval` duration.
+- **process:** append repeated env and arg options instead of replacing ([9db9008](https://github.com/monkescience/testastic/commit/9db900876ffa29d3467ab0a0f9c5751859129492))
+  > Repeated `WithEnv`, `WithArgs`, and `WithBuildArgs` calls now append values in order instead of replacing earlier calls. Remove earlier options or consolidate into one call if you relied on last-wins replacement.
+- **process:** unify Binary.Start context and shared process options ([2c9b6a2](https://github.com/monkescience/testastic/commit/2c9b6a213b93c8bf0023aa0130582fafbf530a35))
+  > - `Binary.Start` drops its leading `ctx` parameter and derives its context from `tb.Context()`:
+  >
+  > ```go
+  > // Before
+  > proc := bin.Start(ctx, t, check, opts...)
+  >
+  > // After
+  > proc := bin.Start(t, check, opts...)
+  > ```
+  >
+  > - Replace `WithRunEnv` with `WithEnv` (returns `EnvOption`, shared by `Binary.Start` and `Binary.RunWithOptions`).
+  > - Replace `WithRunWorkDir` with `WithWorkDir` (returns `WorkDirOption`, shared by `BuildBinary`, `BuildBinaryMain`, `Binary.Start`, and `Binary.RunWithOptions`).
+- **matcher:** add WithMatcher, validate names, and unexport built-ins ([21e0789](https://github.com/monkescience/testastic/commit/21e0789af4dbfb36402c77d54f97ea1de0cbc0b1))
+  > - Unexported the 11 built-in matcher constructors (`AnyString`, `AnyInt`, `AnyFloat`, `AnyBool`, `AnyValue`, `Ignore`, `Regex`, `OneOf`, `AnyUUID`, `AnyDateTime`, `AnyURL`). Use template placeholders such as `{{anyString}}` and ``{{regex `...`}}`` in expected files instead.
+  > - Custom matcher names in `RegisterMatcher` (and the new per-assertion `WithMatcher`) must match `^[A-Za-z_][A-Za-z0-9_-]*$` and cannot override built-in matcher names (including `regex` and `oneOf`). Invalid registrations now panic in `RegisterMatcher` and fail fatally in `WithMatcher`.
+  > - Built-in matchers always resolve before custom matchers, and bare `{{regex}}` or `{{oneOf}}` without arguments now return syntax errors instead of looking up a custom matcher.
+- **assert:** simplify document signatures and drop redundant aliases ([f0f118d](https://github.com/monkescience/testastic/commit/f0f118dba6fee884de18e9b667fdb8b7e402d0ae))
+  > - `AssertJSON`, `AssertYAML`, `AssertHTML`, and `AssertFile` now accept `actual any` instead of `[T any]`. Remove any explicit type arguments such as `AssertJSON[string](...)`.
+  > - Replace `EventuallyTrue` with `Eventually`.
+  > - Replace `StringEmpty` and `StringNotEmpty` with `Empty` and `NotEmpty`.
+  > - `IgnoreArrayOrderAt`, `IgnoreChildOrderAt`, and `IgnoreAttributeAt` now accept variadic `...string` paths (existing single-string calls continue to work).
+- **options:** unify assertion options and add WithMessagef ([9d2cc1f](https://github.com/monkescience/testastic/commit/9d2cc1f850fa46556a148749dbaf09c3175a3e63))
+  > Assertion options now share sealed interfaces (`DocumentOption`, `AssertOption`, `EventuallyOption`, and `MessageOption`).
+  >
+  > - Replace `testastic.Message("...")` with `testastic.WithMessage("...")` or `testastic.WithMessagef(format, args...)`.
+  > - Replace trailing `msgAndArgs ...any` on general and collection assertions with `WithMessage` or `WithMessagef`:
+  >
+  > ```go
+  > // Before
+  > testastic.Equal(t, want, got, "user %s mismatch", id)
+  >
+  > // After
+  > testastic.Equal(t, want, got, testastic.WithMessagef("user %s mismatch", id))
+  > ```
+  >
+  > - Replace any references to the `Option` type with `DocumentOption`.
+
+### Features
+
+- **matcher:** drop RegisterMatcher, add delimiters, and fix engines ([ba5ffd4](https://github.com/monkescience/testastic/commit/ba5ffd4566139dc1e65f9b28255d391e0b38b9a6))
+- **assert:** make EventuallyNil generic and fail fatally on misuse ([146063d](https://github.com/monkescience/testastic/commit/146063dc29b3f61527877e114e2b06225cb64598))
+- **process:** unify Binary.Start context and shared process options ([2c9b6a2](https://github.com/monkescience/testastic/commit/2c9b6a213b93c8bf0023aa0130582fafbf530a35))
+- **matcher:** add WithMatcher, validate names, and unexport built-ins ([21e0789](https://github.com/monkescience/testastic/commit/21e0789af4dbfb36402c77d54f97ea1de0cbc0b1))
+- **assert:** add fatal Require* assertion variants ([6782937](https://github.com/monkescience/testastic/commit/678293798902fd1b64fd7fb8b0d0cf204b911b29))
+- **assert:** simplify document signatures and drop redundant aliases ([f0f118d](https://github.com/monkescience/testastic/commit/f0f118dba6fee884de18e9b667fdb8b7e402d0ae))
+- **options:** unify assertion options and add WithMessagef ([9d2cc1f](https://github.com/monkescience/testastic/commit/9d2cc1f850fa46556a148749dbaf09c3175a3e63))
+
+### Bug Fixes
+
+- **process:** validate port bounds, readiness checks, and workdir ([643336f](https://github.com/monkescience/testastic/commit/643336fdff5272df243b4c4ba08b60ea1bf0d28e))
+- **deps:** update module golang.org/x/net to v0.65.0 (#181) ([9522197](https://github.com/monkescience/testastic/commit/95221974cc85eef45d84050d7f2b3d175b38842c))
+- **process:** append repeated env and arg options instead of replacing ([9db9008](https://github.com/monkescience/testastic/commit/9db900876ffa29d3467ab0a0f9c5751859129492))
+- **update:** recommend TESTASTIC_UPDATE=true for missing expected files ([b4d5b02](https://github.com/monkescience/testastic/commit/b4d5b02d7840c0f9a06bfb92e96ca655ef23027f))
+- **html:** preserve matchers on update and filter diagnostic HTML diffs ([5a1b639](https://github.com/monkescience/testastic/commit/5a1b6397f19c453fd068f82465278ac943864dc3))
+- **file:** preserve matchers when updating expected text files ([887b70d](https://github.com/monkescience/testastic/commit/887b70de59e974d8309471aff1a14903c53769e8))
+- **assert:** report MapEqual differences in deterministic key order ([af77ed4](https://github.com/monkescience/testastic/commit/af77ed4fce01bb2206354dde60d366aba1868291))
+
 ## [v0.4.8](https://github.com/monkescience/testastic/compare/v0.4.7...v0.4.8) (2026-12-11)
 
 ### Bug Fixes
