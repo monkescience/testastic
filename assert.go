@@ -159,13 +159,22 @@ func ErrorContains(tb testing.TB, err error, substring string, opts ...AssertOpt
 }
 
 // ErrorAs asserts that err matches the target type using errors.As.
-// The target must be a non-nil pointer to either an error interface or a concrete type
-// that implements error.
+// The target must be a non-nil pointer to either an interface type or a concrete type
+// that implements error. Invalid targets fail fatally.
 //
 //	var pathErr *os.PathError
 //	testastic.ErrorAs(t, err, &pathErr)
 func ErrorAs(tb testing.TB, err error, target any, opts ...AssertOption) {
 	tb.Helper()
+
+	if reason := validateErrorAsTarget(target); reason != "" {
+		tb.Fatalf(
+			"testastic: assertion failed\n\n  ErrorAs\n    error: %s%s",
+			reason, formatFailureMessage(opts),
+		)
+
+		return
+	}
 
 	if errors.As(err, target) {
 		return
@@ -177,6 +186,28 @@ func ErrorAs(tb testing.TB, err error, target any, opts ...AssertOption) {
 	}
 
 	fail(tb, "ErrorAs", fmt.Sprintf("error assignable to %T", target), errStr, opts)
+}
+
+func validateErrorAsTarget(target any) string {
+	if target == nil {
+		return "target must not be nil"
+	}
+
+	val := reflect.ValueOf(target)
+	if val.Kind() != reflect.Pointer {
+		return fmt.Sprintf("target must be a non-nil pointer, got %T", target)
+	}
+
+	if val.IsNil() {
+		return fmt.Sprintf("target must be a non-nil pointer, got nil %T", target)
+	}
+
+	elem := val.Type().Elem()
+	if elem.Kind() != reflect.Interface && !elem.Implements(reflect.TypeFor[error]()) {
+		return fmt.Sprintf("target must point to an interface or a type implementing error, got %T", target)
+	}
+
+	return ""
 }
 
 // failCmp reports a comparison assertion failure.

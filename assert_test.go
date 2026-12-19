@@ -2,8 +2,10 @@ package testastic_test
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -19,6 +21,23 @@ type testError struct {
 
 func (e *testError) Error() string {
 	return e.msg
+}
+
+type timeoutError interface {
+	Timeout() bool
+}
+
+type testTimeoutError struct {
+	msg     string
+	timeout bool
+}
+
+func (e *testTimeoutError) Error() string {
+	return e.msg
+}
+
+func (e *testTimeoutError) Timeout() bool {
+	return e.timeout
 }
 
 type testStringer struct {
@@ -1248,6 +1267,169 @@ func TestErrorAs(t *testing.T) {
 		if !mt.failed {
 			t.Error("expected ErrorAs to fail")
 		}
+	})
+
+	t.Run("pass with wrapped concrete error populates target", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a wrapped custom error and separate non-nil pointers to its type
+		var target, reqTarget *testError
+
+		err := fmt.Errorf("wrap: %w", &testError{msg: "something failed"})
+
+		// when: asserting ErrorAs and RequireErrorAs
+		testastic.ErrorAs(t, err, &target)
+		testastic.RequireErrorAs(t, err, &reqTarget)
+
+		// then: both targets are populated with the matched error
+		testastic.RequireNotNil(t, target)
+		testastic.Equal(t, "something failed", target.msg)
+		testastic.RequireNotNil(t, reqTarget)
+		testastic.Equal(t, "something failed", reqTarget.msg)
+	})
+
+	t.Run("pass with arbitrary interface target", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a wrapped error implementing a non-error interface and separate interface pointers
+		var target, reqTarget timeoutError
+
+		err := fmt.Errorf("request failed: %w", &testTimeoutError{msg: "deadline", timeout: true})
+
+		// when: asserting ErrorAs and RequireErrorAs with the interface pointers
+		testastic.ErrorAs(t, err, &target)
+		testastic.RequireErrorAs(t, err, &reqTarget)
+
+		// then: both targets are populated with the matching interface implementation
+		testastic.RequireNotNil(t, target)
+		testastic.True(t, target.Timeout())
+		testastic.RequireNotNil(t, reqTarget)
+		testastic.True(t, reqTarget.Timeout())
+	})
+
+	t.Run("fail with unsatisfied interface target is an assertion failure", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a plain error that does not implement timeoutError and mocks for ErrorAs and RequireErrorAs
+		mt := &mockT{}
+		reqMT := &mockT{}
+
+		var target timeoutError
+
+		plainErr := errors.New("plain error")
+
+		// when: asserting ErrorAs and RequireErrorAs against the unsatisfied interface
+		testastic.ErrorAs(mt, plainErr, &target)
+		testastic.RequireErrorAs(reqMT, plainErr, &target)
+
+		// then: ErrorAs fails non-fatally and RequireErrorAs fails fatally with assertion output
+		testastic.True(t, mt.failed)
+		testastic.False(t, mt.fatal)
+		testastic.Contains(t, mt.message, "error assignable to")
+
+		testastic.True(t, reqMT.failed)
+		testastic.True(t, reqMT.fatal)
+		testastic.Contains(t, reqMT.message, "error assignable to")
+	})
+
+	t.Run("invalid target fails fatally without panicking", func(t *testing.T) {
+		t.Parallel()
+
+		var nilTypedPtr *testError
+
+		var nilIfacePtr *timeoutError
+
+		cases := []struct {
+			name       string
+			target     any
+			wantSubstr string
+		}{
+			{
+				name:       "untyped nil",
+				target:     nil,
+				wantSubstr: "target must not be nil",
+			},
+			{
+				name:       "non-pointer struct value",
+				target:     os.PathError{},
+				wantSubstr: "target must be a non-nil pointer",
+			},
+			{
+				name:       "non-pointer primitive",
+				target:     42,
+				wantSubstr: "target must be a non-nil pointer",
+			},
+			{
+				name:       "sentinel error passed directly",
+				target:     os.ErrNotExist,
+				wantSubstr: "target must point to an interface or a type implementing error",
+			},
+			{
+				name:       "nil typed pointer",
+				target:     nilTypedPtr,
+				wantSubstr: "target must be a non-nil pointer, got nil",
+			},
+			{
+				name:       "nil interface pointer",
+				target:     nilIfacePtr,
+				wantSubstr: "target must be a non-nil pointer, got nil",
+			},
+			{
+				name:       "pointer to non-error concrete type",
+				target:     new(int),
+				wantSubstr: "target must point to an interface or a type implementing error",
+			},
+			{
+				name:       "non-nil pointer error passed without address operator",
+				target:     &testError{msg: "missing &"},
+				wantSubstr: "target must point to an interface or a type implementing error",
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				// given: non-exiting testing.TB doubles and an invalid ErrorAs target
+				mt := &mockT{}
+				reqMT := &mockT{}
+				nilErrMT := &mockT{}
+				err := &testError{msg: "boom"}
+
+				// when: calling ErrorAs and RequireErrorAs with the invalid target
+				testastic.ErrorAs(mt, err, tc.target)
+				testastic.RequireErrorAs(reqMT, err, tc.target)
+				testastic.ErrorAs(nilErrMT, nil, tc.target)
+
+				// then: every call fails fatally with a clear misuse message instead of panicking
+				for _, got := range []*mockT{mt, reqMT, nilErrMT} {
+					testastic.True(t, got.failed)
+					testastic.True(t, got.fatal)
+					testastic.Contains(t, got.message, "ErrorAs")
+					testastic.Contains(t, got.message, tc.wantSubstr)
+				}
+			})
+		}
+	})
+
+	t.Run("invalid target includes custom message", func(t *testing.T) {
+		t.Parallel()
+
+		// given: non-exiting testing.TB doubles and custom message options
+		mt := &mockT{}
+		reqMT := &mockT{}
+		err := &testError{msg: "boom"}
+
+		// when: calling ErrorAs and RequireErrorAs with invalid targets and message options
+		testastic.ErrorAs(mt, err, nil, testastic.WithMessage("lookup path error"))
+		testastic.RequireErrorAs(reqMT, err, new(int), testastic.WithMessagef("step %d", 2))
+
+		// then: both fatal misuse messages include the custom message text
+		testastic.True(t, mt.fatal)
+		testastic.Contains(t, mt.message, "\n    message:  lookup path error")
+
+		testastic.True(t, reqMT.fatal)
+		testastic.Contains(t, reqMT.message, "\n    message:  step 2")
 	})
 }
 
