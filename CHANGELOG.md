@@ -1,5 +1,27 @@
 # Changelog
 
+## [v0.6.0](https://github.com/monkescience/testastic/compare/v0.5.0...v0.6.0) (2026-12-19)
+
+### ⚠ BREAKING CHANGES
+
+- **process:** support WithCoverDir in RunWithOptions and RunResult ([cca453a](https://github.com/monkescience/testastic/commit/cca453aa04b5c65c58f6b81d47b7053f0b8b4c06))
+  > - `WithCoverDir` now returns `CoverDirOption` (embedding `ProcessOption` and `RunOption`) instead of `ProcessOption`, so it works with both `Binary.Start` and `Binary.RunWithOptions`. Ordinary call sites keep compiling, while code referencing `WithCoverDir` as `func(string) ProcessOption` or type-asserting it must update to `CoverDirOption`.
+  > - `RunResult` now includes a `CoverDir` field with the resolved coverage directory for the run. Update any unkeyed `RunResult{...}` struct literals to keyed literals.
+  > - Missing directories passed to `WithCoverDir` are now created automatically before launching the subprocess, failing the test fatally if creation fails.
+- **process:** inherit process working directory by default ([120f157](https://github.com/monkescience/testastic/commit/120f157bf636587a52d94e1a5894dd433bf1cdfe))
+
+### Features
+
+- **process:** support WithCoverDir in RunWithOptions and RunResult ([cca453a](https://github.com/monkescience/testastic/commit/cca453aa04b5c65c58f6b81d47b7053f0b8b4c06))
+
+### Bug Fixes
+
+- **compare:** bound numeric comparison against extreme exponents ([6f08704](https://github.com/monkescience/testastic/commit/6f0870468673ef77475fc46080358c8c400ad5e3))
+- **process:** bound post-cancel WaitDelay in Binary.RunWithOptions ([50a8273](https://github.com/monkescience/testastic/commit/50a82733fd613f2c04b205739447843530ecbbfd))
+- **process:** inherit process working directory by default ([120f157](https://github.com/monkescience/testastic/commit/120f157bf636587a52d94e1a5894dd433bf1cdfe))
+- **assert:** disambiguate DeepEqual output and show unexpected map keys ([fb11b2d](https://github.com/monkescience/testastic/commit/fb11b2dcf9d2b5a85bd52368ed6bdc34dd51cf08))
+- **matcher:** validate anyURL using net/url ([281871b](https://github.com/monkescience/testastic/commit/281871b76ba264cb9fc89817394aa8ddf4645a6d))
+
 ## [v0.5.0](https://github.com/monkescience/testastic/compare/v0.4.8...v0.5.0) (2026-12-18)
 
 ### ⚠ BREAKING CHANGES
