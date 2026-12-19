@@ -29,6 +29,30 @@ func (s testStringer) String() string {
 	return s.value
 }
 
+type sameSyntaxA struct{}
+
+func (sameSyntaxA) String() string   { return "same" }
+func (sameSyntaxA) GoString() string { return "same" }
+
+type sameSyntaxB struct{}
+
+func (sameSyntaxB) String() string   { return "same" }
+func (sameSyntaxB) GoString() string { return "same" }
+
+func assertMessageLineContains(t *testing.T, msg, prefix, want string) {
+	t.Helper()
+
+	for line := range strings.SplitSeq(msg, "\n") {
+		if strings.Contains(line, prefix) {
+			testastic.Contains(t, line, want)
+
+			return
+		}
+	}
+
+	t.Errorf("expected line containing %q in message:\n%s", prefix, msg)
+}
+
 func TestEqual(t *testing.T) {
 	t.Parallel()
 
@@ -110,10 +134,86 @@ func TestDeepEqual(t *testing.T) {
 		// when: asserting deep equality
 		testastic.DeepEqual(mt, []int{1, 2, 3}, []int{1, 2, 4})
 
-		// then: the test fails
-		if !mt.failed {
-			t.Error("expected DeepEqual to fail")
-		}
+		// then: the test fails with concise formatVal output unchanged
+		testastic.RequireTrue(t, mt.failed)
+		assertMessageLineContains(t, mt.message, "expected:", "[1 2 3]")
+		assertMessageLineContains(t, mt.message, "actual:", "[1 2 4]")
+		testastic.NotContains(t, mt.message, "[]int{1, 2, 3}")
+	})
+
+	t.Run("fail disambiguates nil slice vs empty slice", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a nil slice and an empty non-nil slice
+		mt := &mockT{}
+
+		// when: asserting deep equality
+		testastic.DeepEqual(mt, []int(nil), []int{})
+
+		// then: expected and actual render distinct Go-syntax representations
+		testastic.RequireTrue(t, mt.failed)
+		assertMessageLineContains(t, mt.message, "expected:", "[]int(nil)")
+		assertMessageLineContains(t, mt.message, "actual:", "[]int{}")
+	})
+
+	t.Run("fail disambiguates distinct numeric types with identical syntax", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an int and an int64 holding the same numeric value
+		mt := &mockT{}
+
+		// when: asserting deep equality on interface values
+		testastic.DeepEqual(mt, any(int(1)), any(int64(1)))
+
+		// then: expected and actual include concrete type names
+		testastic.RequireTrue(t, mt.failed)
+		assertMessageLineContains(t, mt.message, "expected:", "int(1)")
+		assertMessageLineContains(t, mt.message, "actual:", "int64(1)")
+	})
+
+	t.Run("fail disambiguates nil map vs empty map", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a nil map and an empty non-nil map
+		mt := &mockT{}
+
+		// when: asserting deep equality
+		testastic.DeepEqual(mt, map[string]int(nil), map[string]int{})
+
+		// then: expected and actual render distinct Go-syntax representations
+		testastic.RequireTrue(t, mt.failed)
+		assertMessageLineContains(t, mt.message, "expected:", "map[string]int(nil)")
+		assertMessageLineContains(t, mt.message, "actual:", "map[string]int{}")
+	})
+
+	t.Run("fail disambiguates custom GoStringer types with identical syntax", func(t *testing.T) {
+		t.Parallel()
+
+		// given: two distinct types whose String and GoString outputs are identical
+		mt := &mockT{}
+
+		// when: asserting deep equality on interface values
+		testastic.DeepEqual(mt, any(sameSyntaxA{}), any(sameSyntaxB{}))
+
+		// then: expected and actual include concrete type names
+		testastic.RequireTrue(t, mt.failed)
+		assertMessageLineContains(t, mt.message, "expected:", "sameSyntaxA(same)")
+		assertMessageLineContains(t, mt.message, "actual:", "sameSyntaxB(same)")
+	})
+
+	t.Run("RequireDeepEqual fail disambiguates nil slice vs empty slice", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a nil slice and an empty non-nil slice
+		mt := &mockT{}
+
+		// when: asserting fatal deep equality
+		testastic.RequireDeepEqual(mt, []int(nil), []int{})
+
+		// then: the assertion fails fatally with distinct representations
+		testastic.RequireTrue(t, mt.fatal)
+		assertMessageLineContains(t, mt.message, "expected:", "[]int(nil)")
+		assertMessageLineContains(t, mt.message, "actual:", "[]int{}")
 	})
 }
 
@@ -998,25 +1098,75 @@ func TestMapEqual(t *testing.T) {
 		// when: asserting map equal
 		testastic.MapEqual(mt, map[string]int{"a": 1}, map[string]int{"a": 1, "b": 2})
 
-		// then: the test fails
-		if !mt.failed {
-			t.Error("expected MapEqual to fail due to length")
-		}
+		// then: the test fails reporting both maps and their lengths
+		testastic.RequireTrue(t, mt.failed)
+		assertMessageLineContains(t, mt.message, "expected:", "(len 1)")
+		assertMessageLineContains(t, mt.message, "actual:", "(len 2)")
 	})
 
 	t.Run("fail value", func(t *testing.T) {
 		t.Parallel()
 
-		// given: two maps with different values
+		// given: two maps with identical keys and different values
 		mt := &mockT{}
 
 		// when: asserting map equal
 		testastic.MapEqual(mt, map[string]int{"a": 1}, map[string]int{"a": 2})
 
-		// then: the test fails
-		if !mt.failed {
-			t.Error("expected MapEqual to fail due to value")
+		// then: the test fails reporting the differing key and values
+		testastic.RequireTrue(t, mt.failed)
+		testastic.Contains(t, mt.message, `diff at key "a":`)
+	})
+
+	t.Run("fail missing and unexpected single key deterministically", func(t *testing.T) {
+		t.Parallel()
+
+		// given: equal-length maps with a renamed key
+		expected := map[string]int{"a": 1}
+		actual := map[string]int{"b": 1}
+
+		// when: asserting map equality repeatedly
+		// then: both the missing key and unexpected key are reported deterministically
+		for range 20 {
+			mt := &mockT{}
+			testastic.MapEqual(mt, expected, actual)
+			testastic.RequireTrue(t, mt.failed)
+			assertMessageLineContains(t, mt.message, "missing key:", `"a"`)
+			assertMessageLineContains(t, mt.message, "unexpected key:", `"b"`)
 		}
+	})
+
+	t.Run("fail multiple missing and unexpected keys in sorted order", func(t *testing.T) {
+		t.Parallel()
+
+		// given: equal-length maps differing by multiple keys and also a shared key value
+		expected := map[string]int{"a": 1, "d": 4, "b": 2}
+		actual := map[string]int{"a": 99, "e": 5, "c": 3}
+
+		// when: asserting map equality repeatedly
+		// then: missing and unexpected keys are both reported in deterministic sorted order
+		for range 20 {
+			mt := &mockT{}
+			testastic.MapEqual(mt, expected, actual)
+			testastic.RequireTrue(t, mt.failed)
+			assertMessageLineContains(t, mt.message, "missing keys:", `"b", "d"`)
+			assertMessageLineContains(t, mt.message, "unexpected keys:", `"c", "e"`)
+		}
+	})
+
+	t.Run("RequireMapEqual fail reports missing and unexpected keys fatally", func(t *testing.T) {
+		t.Parallel()
+
+		// given: equal-length maps with differing keys
+		mt := &mockT{}
+
+		// when: asserting fatal map equality
+		testastic.RequireMapEqual(mt, map[string]int{"a": 1}, map[string]int{"b": 1})
+
+		// then: the assertion fails fatally reporting both missing and unexpected keys
+		testastic.RequireTrue(t, mt.fatal)
+		assertMessageLineContains(t, mt.message, "missing key:", `"a"`)
+		assertMessageLineContains(t, mt.message, "unexpected key:", `"b"`)
 	})
 
 	t.Run("fail reports differing key deterministically", func(t *testing.T) {

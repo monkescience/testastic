@@ -201,7 +201,7 @@ func MapNotHasValue[K comparable, V comparable](tb testing.TB, m map[K]V, value 
 
 // MapEqual asserts that two maps have the same keys and values using == comparison.
 // A nil map and an empty map are treated as equal (unlike [DeepEqual]).
-// Reports the first differing key in deterministic sorted order.
+// Reports missing and unexpected keys, or the first differing value, in deterministic sorted order.
 func MapEqual[K comparable, V comparable](tb testing.TB, expected, actual map[K]V, opts ...AssertOption) {
 	tb.Helper()
 
@@ -222,18 +222,24 @@ func MapEqual[K comparable, V comparable](tb testing.TB, expected, actual map[K]
 
 	keys := slices.SortedFunc(maps.Keys(expected), compareMapKeys)
 
+	var missing []K
+
+	for _, k := range keys {
+		if _, ok := actual[k]; !ok {
+			missing = append(missing, k)
+		}
+	}
+
+	if len(missing) > 0 {
+		unexpected := unexpectedMapKeys(expected, actual)
+		failMapKeys(tb, missing, unexpected, opts)
+
+		return
+	}
+
 	for _, k := range keys {
 		ev := expected[k]
-
-		av, ok := actual[k]
-		if !ok {
-			tb.Errorf(
-				"testastic: assertion failed\n\n  MapEqual\n    missing key: %s%s",
-				red(formatVal(k)), formatFailureMessage(opts),
-			)
-
-			return
-		}
+		av := actual[k]
 
 		if ev != av {
 			tb.Errorf(
@@ -244,6 +250,48 @@ func MapEqual[K comparable, V comparable](tb testing.TB, expected, actual map[K]
 			return
 		}
 	}
+}
+
+func unexpectedMapKeys[K comparable, V any](expected, actual map[K]V) []K {
+	var unexpected []K
+
+	for k := range actual {
+		if _, ok := expected[k]; !ok {
+			unexpected = append(unexpected, k)
+		}
+	}
+
+	slices.SortFunc(unexpected, compareMapKeys)
+
+	return unexpected
+}
+
+func failMapKeys[K comparable](tb testing.TB, missing, unexpected []K, opts []AssertOption) {
+	tb.Helper()
+
+	missingLabel := "missing key:   "
+	unexpectedLabel := "unexpected key:"
+
+	if len(missing) > 1 || len(unexpected) > 1 {
+		missingLabel = "missing keys:   "
+		unexpectedLabel = "unexpected keys:"
+	}
+
+	tb.Errorf(
+		"testastic: assertion failed\n\n  MapEqual\n    %s %s\n    %s %s%s",
+		missingLabel, red(formatMapKeyList(missing)),
+		unexpectedLabel, green(formatMapKeyList(unexpected)),
+		formatFailureMessage(opts),
+	)
+}
+
+func formatMapKeyList[K comparable](keys []K) string {
+	formatted := make([]string, len(keys))
+	for i, k := range keys {
+		formatted[i] = formatVal(k)
+	}
+
+	return strings.Join(formatted, ", ")
 }
 
 // compareMapKeys orders map keys deterministically, breaking formatVal ties

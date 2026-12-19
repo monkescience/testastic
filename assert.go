@@ -49,7 +49,8 @@ func DeepEqual[T any](tb testing.TB, expected, actual T, opts ...AssertOption) {
 	tb.Helper()
 
 	if !reflect.DeepEqual(expected, actual) {
-		fail(tb, "DeepEqual", formatVal(expected), formatVal(actual), opts)
+		expectedStr, actualStr := formatDeepEqualValues(expected, actual)
+		fail(tb, "DeepEqual", expectedStr, actualStr, opts)
 	}
 }
 
@@ -560,6 +561,26 @@ func formatVal(v any) string {
 	default:
 		return fmt.Sprintf("%v", val)
 	}
+}
+
+// formatDeepEqualValues formats expected and actual for DeepEqual failure output,
+// falling back to Go syntax and concrete type names when both sides render identically.
+func formatDeepEqualValues(expected, actual any) (string, string) {
+	exp := formatVal(expected)
+	act := formatVal(actual)
+
+	if exp != act {
+		return exp, act
+	}
+
+	exp = fmt.Sprintf("%#v", expected)
+	act = fmt.Sprintf("%#v", actual)
+
+	if exp != act {
+		return exp, act
+	}
+
+	return fmt.Sprintf("%T(%s)", expected, exp), fmt.Sprintf("%T(%s)", actual, act)
 }
 
 func formatFailureMessage(opts []AssertOption) string {
