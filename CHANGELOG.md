@@ -1,5 +1,28 @@
 # Changelog
 
+## [v0.8.0](https://github.com/monkescience/testastic/compare/v0.7.0...v0.8.0) (2026-12-19)
+
+### ⚠ BREAKING CHANGES
+
+- **process:** fail fast on invalid HTTPCheck ports and reject redirects ([e4beb5a](https://github.com/monkescience/testastic/commit/e4beb5aff31bb472f56ddc34b6fddaae9dc80b22))
+  > - `HTTPCheck` no longer follows HTTP redirects (`3xx` responses now return `false`). Point `HTTPCheck` at an endpoint that returns a direct `2xx` status code, or use `ReadyCheckFunc` if redirect following is required.
+  > - Passing an out-of-range port (`<= 0` or `> 65535`) to `HTTPCheck` now fails `Binary.Start` immediately during startup validation instead of waiting for `WithReadyTimeout`.
+  > - `HTTPCheck` now relies on the readiness context directly instead of enforcing a hardcoded 1s per-probe client timeout.
+- **options:** validate option paths and document HTML sibling matching ([6204d45](https://github.com/monkescience/testastic/commit/6204d45a5399582e36400ce839b95130e3a18777))
+  > - `IgnoreAttributeAt` now fails the assertion fatally when given a malformed entry (missing `@`, empty path before `@`, or empty attribute name after `@`) instead of silently ignoring it.
+  > - `IgnoreArrayOrderAt` now fails the assertion fatally when given an empty string or a path that is not `$`-rooted (such as a bare field name like `"items"`). Update any bare field names to `$`-rooted paths such as `"$.items"`, `"$[0]"`, or `"$"`.
+
+### Features
+
+- **matcher:** match booleans in oneOf and clarify matcher semantics ([c0bd705](https://github.com/monkescience/testastic/commit/c0bd7056cfb898d3bf620608f6776791aaa39e18))
+
+### Bug Fixes
+
+- **process:** fail fast on invalid HTTPCheck ports and reject redirects ([e4beb5a](https://github.com/monkescience/testastic/commit/e4beb5aff31bb472f56ddc34b6fddaae9dc80b22))
+- **assert:** handle typed-nil errors safely in error assertions ([c7a59ab](https://github.com/monkescience/testastic/commit/c7a59ab2b20b63d0894d7ce7f2f0a0ac172c2371))
+- **options:** validate option paths and document HTML sibling matching ([6204d45](https://github.com/monkescience/testastic/commit/6204d45a5399582e36400ce839b95130e3a18777))
+- **process:** resolve relative executable paths in NewBinary ([c0935f5](https://github.com/monkescience/testastic/commit/c0935f5969c6f93a8f0fd252d1ea8d36b1085c85))
+
 ## [v0.7.0](https://github.com/monkescience/testastic/compare/v0.6.0...v0.7.0) (2026-12-19)
 
 ### ⚠ BREAKING CHANGES
