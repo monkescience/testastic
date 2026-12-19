@@ -2,6 +2,7 @@ package testastic_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -331,8 +332,140 @@ func TestBinaryRun(t *testing.T) {
 	})
 }
 
+func TestBinaryRun_coverDir(t *testing.T) {
+	t.Parallel()
+
+	t.Run("populates CoverDir on default Run with valid coverage data", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a coverage-instrumented CLI fixture built in TestMain
+
+		// when: running the binary without WithCoverDir
+		result := testCLI.Run(t, "stdout", "default cover")
+
+		// then: CoverDir is populated and contains valid coverage data
+		testastic.Equal(t, 0, result.ExitCode)
+		testastic.NotEqual(t, "", result.CoverDir)
+		assertValidCoverDir(t, result.CoverDir)
+	})
+
+	t.Run("populates CoverDir on non-zero exit", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an explicit coverage directory and a failing CLI invocation
+		coverDir := filepath.Join(t.TempDir(), "failing-run-cov")
+
+		// when: running a command that exits non-zero with WithCoverDir
+		result := testCLI.RunWithOptions(t, []string{"fail", "3", "boom"}, testastic.WithCoverDir(coverDir))
+
+		// then: CoverDir matches and contains coverage data despite the non-zero exit
+		testastic.Equal(t, 3, result.ExitCode)
+		testastic.Equal(t, "boom", result.Stderr)
+		testastic.Equal(t, coverDir, result.CoverDir)
+		assertValidCoverDir(t, coverDir)
+	})
+
+	t.Run("creates missing nested WithCoverDir directories cleanly", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a non-existent nested coverage directory path
+		coverDir := filepath.Join(t.TempDir(), "nested", "custom-cov")
+
+		// when: running the binary with WithCoverDir pointing to the missing path
+		result := testCLI.RunWithOptions(t, []string{"stdout", "custom cover"}, testastic.WithCoverDir(coverDir))
+
+		// then: the directory is created, stderr stays clean, and coverage data is written there
+		testastic.Equal(t, 0, result.ExitCode)
+		testastic.Equal(t, "custom cover", result.Stdout)
+		testastic.Equal(t, "", result.Stderr)
+		testastic.Equal(t, coverDir, result.CoverDir)
+		assertValidCoverDir(t, coverDir)
+	})
+
+	t.Run("reuses existing WithCoverDir without clearing pre-existing files", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an existing directory containing a pre-existing marker file
+		coverDir := t.TempDir()
+		markerPath := filepath.Join(coverDir, "keep.txt")
+		testastic.RequireNoError(t, os.WriteFile(markerPath, []byte("keep"), 0o600))
+
+		// when: running the binary with WithCoverDir pointing to that directory
+		result := testCLI.RunWithOptions(t, []string{"stdout", "reused"}, testastic.WithCoverDir(coverDir))
+
+		// then: the marker file remains intact and coverage data is written alongside it
+		testastic.Equal(t, 0, result.ExitCode)
+		testastic.Equal(t, coverDir, result.CoverDir)
+
+		markerContent, err := os.ReadFile(markerPath)
+		testastic.NoError(t, err)
+		testastic.Equal(t, "keep", string(markerContent))
+		assertValidCoverDir(t, coverDir)
+	})
+
+	t.Run("fails fatally when WithCoverDir path is blocked by a regular file", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a coverage directory path whose parent is an existing regular file
+		blocker := filepath.Join(t.TempDir(), "blocker")
+		testastic.RequireNoError(t, os.WriteFile(blocker, []byte("file"), 0o600))
+
+		blockedCoverDir := filepath.Join(blocker, "child")
+
+		mt := newProcessMockT()
+		defer mt.cleanup()
+
+		// when: running the binary with the blocked WithCoverDir path
+		runExpectingFatal(func() {
+			testCLI.RunWithOptions(mt, []string{"stdout", "ignored"}, testastic.WithCoverDir(blockedCoverDir))
+		})
+
+		// then: startup fails fatally with a coverage directory error
+		fatal, msg := mt.result()
+		testastic.True(t, fatal)
+		testastic.Contains(t, msg, "failed to create coverage directory")
+	})
+
+	t.Run("shares CoverDirOption across Binary.Start and Binary.RunWithOptions", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a CoverDirOption value shared between RunWithOptions and Start
+		coverDir := filepath.Join(t.TempDir(), "shared-opt-cov")
+		coverOpts := []testastic.CoverDirOption{testastic.WithCoverDir(coverDir)}
+		opt := coverOpts[0]
+
+		port := nextPort()
+		serviceBin := testastic.BuildBinary(t, "./testdata/testservice")
+
+		// when: passing the CoverDirOption to both RunWithOptions and Start
+		runResult := testCLI.RunWithOptions(t, []string{"stdout", "ok"}, opt)
+
+		proc := serviceBin.Start(t,
+			testastic.HTTPCheck(port, "/health"),
+			testastic.WithPort(port),
+			testastic.WithEnv(fmt.Sprintf("PORT=%d", port)),
+			opt,
+			testastic.WithReadyTimeout(10*time.Second),
+		)
+
+		resp := doGet(t, proc.URL()+"/health")
+		resp.Body.Close() //nolint:errcheck // test cleanup
+		proc.Stop()
+
+		// then: both use the configured coverage directory and write coverage data
+		testastic.Equal(t, 0, runResult.ExitCode)
+		testastic.Equal(t, coverDir, runResult.CoverDir)
+		testastic.Equal(t, coverDir, proc.CoverDir())
+		assertValidCoverDir(t, coverDir)
+	})
+}
+
 func TestCollectBinaryCoverage(t *testing.T) {
+	t.Parallel()
+
 	t.Run("exported helper collects CLI coverage through TestMain", func(t *testing.T) {
+		t.Parallel()
+
 		// given: a harness package that uses BuildBinaryMain and CollectSubprocessCoverage
 		outputPath := filepath.Join(t.TempDir(), "binary.out")
 		cmd := exec.CommandContext(t.Context(),
@@ -353,6 +486,83 @@ func TestCollectBinaryCoverage(t *testing.T) {
 		testastic.True(t, len(content) > 0)
 		testastic.HasPrefix(t, string(content), "mode:")
 	})
+
+	t.Run("WithCoverDir routes coverage away from active CollectSubprocessCoverage", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a harness run with CollectSubprocessCoverage active and only an overridden WithCoverDir run
+		tempDir := t.TempDir()
+		outputPath := filepath.Join(tempDir, "shared.out")
+		customDir := filepath.Join(tempDir, "custom", "cov")
+
+		cmd := exec.CommandContext(t.Context(),
+			"go", "test", "-count=1", "-run", "^TestHarnessWithCoverDirBypassesSharedCollector$", "./testdata/binaryharness",
+		)
+
+		cmd.Env = append(os.Environ(),
+			"TESTASTIC_PROCESS_COVERAGE_OUT="+outputPath,
+			"TESTASTIC_CUSTOM_COVER_DIR="+customDir,
+		)
+
+		// when: executing the harness test
+		output, err := cmd.CombinedOutput()
+		testastic.RequireNoError(t, err, testastic.WithMessagef("go test harness failed: %s", output))
+
+		// then: coverage data is written to customDir and not to the shared output profile
+		_, statErr := os.Stat(outputPath)
+		testastic.True(t, os.IsNotExist(statErr))
+		assertValidCoverDir(t, customDir)
+	})
+
+	t.Run("WithCoverDir isolates only that run while sibling runs use CollectSubprocessCoverage", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a harness test running one WithCoverDir invocation and one default invocation
+		tempDir := t.TempDir()
+		outputPath := filepath.Join(tempDir, "shared.out")
+		customDir := filepath.Join(tempDir, "custom", "cov")
+		customProfilePath := filepath.Join(tempDir, "custom.out")
+
+		cmd := exec.CommandContext(t.Context(),
+			"go", "test", "-count=1", "-run", "^TestHarnessWithCoverDirRoutesOnlyOverrideRun$", "./testdata/binaryharness",
+		)
+
+		cmd.Env = append(os.Environ(),
+			"TESTASTIC_PROCESS_COVERAGE_OUT="+outputPath,
+			"TESTASTIC_CUSTOM_COVER_DIR="+customDir,
+		)
+
+		// when: executing the harness test and converting the custom coverage dir
+		output, err := cmd.CombinedOutput()
+		testastic.RequireNoError(t, err, testastic.WithMessagef("go test harness failed: %s", output))
+
+		covCmd := exec.CommandContext(t.Context(),
+			"go", "tool", "covdata", "textfmt", "-i="+customDir, "-o="+customProfilePath,
+		)
+
+		covOutput, covErr := covCmd.CombinedOutput()
+		testastic.RequireNoError(t, covErr, testastic.WithMessagef("covdata textfmt failed: %s", covOutput))
+
+		// then: both profiles are valid and record distinct per-run coverage
+		sharedProfile, err := os.ReadFile(outputPath)
+		testastic.NoError(t, err)
+		testastic.HasPrefix(t, string(sharedProfile), "mode:")
+
+		customProfile, err := os.ReadFile(customProfilePath)
+		testastic.NoError(t, err)
+		testastic.HasPrefix(t, string(customProfile), "mode:")
+		testastic.NotEqual(t, string(sharedProfile), string(customProfile))
+	})
+}
+
+func assertValidCoverDir(t *testing.T, coverDir string) {
+	t.Helper()
+
+	cmd := exec.CommandContext(t.Context(), "go", "tool", "covdata", "percent", "-i="+coverDir)
+
+	output, err := cmd.CombinedOutput()
+	testastic.RequireNoError(t, err, testastic.WithMessagef("covdata percent failed: %s", output))
+	testastic.True(t, len(output) > 0)
 }
 
 func TestRunWithOptions_usesTestContext(t *testing.T) {

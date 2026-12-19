@@ -361,7 +361,7 @@ proc := testastic.NewBinary(binaryPath).Start(t,
 | `WithReadyTimeout(d)` | Readiness timeout (default: 10s) |
 | `WithReadyInterval(d)` | Readiness poll interval (default: 100ms) |
 | `WithShutdownTimeout(d)` | Graceful shutdown timeout (default: 5s) |
-| `WithCoverDir(dir)` | Override coverage data directory |
+| `WithCoverDir(dir)` | Override coverage data directory for `Start` and `RunWithOptions` |
 | `WithWorkDir(dir)` | Working directory for `BuildBinary`, `BuildBinaryMain`, `Start`, and `RunWithOptions` |
 
 Build options:
@@ -378,6 +378,7 @@ Run options (`Binary.RunWithOptions`):
 | `WithEnv(vars...)` | Additional environment variables (`"KEY=VALUE"`) |
 | `WithStdin(r)` | Standard input reader |
 | `WithRunTimeout(d)` | Run timeout (default: 30s) |
+| `WithCoverDir(dir)` | Override coverage data directory |
 | `WithWorkDir(dir)` | Working directory for the CLI run |
 
 ### Custom Ready Checks

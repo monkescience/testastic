@@ -40,8 +40,8 @@ func getSharedCoverDir() string {
 var errCovdataFailed = errors.New("go tool covdata textfmt failed")
 
 // CollectSubprocessCoverage runs all tests via m.Run and collects coverage data
-// from subprocesses started with [Binary.Run] or [Binary.Start] into a single
-// text profile at outputPath.
+// from subprocesses started with [Binary.Run], [Binary.RunWithOptions], or
+// [Binary.Start] into a single text profile at outputPath.
 //
 // The text profile uses Go's standard coverage format, compatible with
 // `go tool cover`, codecov, coveralls, and other coverage tools.

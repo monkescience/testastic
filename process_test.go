@@ -1129,3 +1129,99 @@ func TestWaitForReady_PropagatesCheckPanic(t *testing.T) {
 		)
 	})
 }
+
+func TestBinaryStart_coverDir(t *testing.T) {
+	t.Parallel()
+
+	t.Run("creates missing nested WithCoverDir directories cleanly", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a service binary and a non-existent nested WithCoverDir path
+		port := nextPort()
+		coverDir := filepath.Join(t.TempDir(), "nested", "service-cov")
+		binary := testastic.BuildBinary(t, "./testdata/testservice")
+
+		mt := newProcessMockT()
+		defer mt.cleanup()
+
+		// when: starting the service, handling a request, and stopping it
+		proc := binary.Start(mt,
+			testastic.HTTPCheck(port, "/health"),
+			testastic.WithPort(port),
+			testastic.WithEnv(fmt.Sprintf("PORT=%d", port)),
+			testastic.WithCoverDir(coverDir),
+			testastic.WithReadyTimeout(10*time.Second),
+		)
+
+		resp := doGet(t, proc.URL()+"/health")
+		resp.Body.Close() //nolint:errcheck // test cleanup
+		mt.Errorf("capture process logs")
+		proc.Stop()
+
+		// then: the directory is created with valid coverage data and no GOCOVERDIR stderr errors
+		testastic.Equal(t, coverDir, proc.CoverDir())
+		testastic.NotContains(t, mt.loggedOutput(), "GOCOVERDIR")
+		assertValidCoverDir(t, coverDir)
+	})
+
+	t.Run("reuses existing WithCoverDir without clearing pre-existing files", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an existing directory containing a pre-existing marker file
+		port := nextPort()
+		coverDir := t.TempDir()
+		markerPath := filepath.Join(coverDir, "keep.txt")
+		testastic.RequireNoError(t, os.WriteFile(markerPath, []byte("keep"), 0o600))
+
+		binary := testastic.BuildBinary(t, "./testdata/testservice")
+
+		// when: starting the service with WithCoverDir pointing to that directory and stopping it
+		proc := binary.Start(t,
+			testastic.HTTPCheck(port, "/health"),
+			testastic.WithPort(port),
+			testastic.WithEnv(fmt.Sprintf("PORT=%d", port)),
+			testastic.WithCoverDir(coverDir),
+			testastic.WithReadyTimeout(10*time.Second),
+		)
+
+		resp := doGet(t, proc.URL()+"/health")
+		resp.Body.Close() //nolint:errcheck // test cleanup
+		proc.Stop()
+
+		// then: the marker file remains intact and coverage data is written alongside it
+		testastic.Equal(t, coverDir, proc.CoverDir())
+
+		markerContent, err := os.ReadFile(markerPath)
+		testastic.NoError(t, err)
+		testastic.Equal(t, "keep", string(markerContent))
+		assertValidCoverDir(t, coverDir)
+	})
+
+	t.Run("fails fatally when WithCoverDir path is blocked by a regular file", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a coverage directory path whose parent is an existing regular file
+		blocker := filepath.Join(t.TempDir(), "blocker")
+		testastic.RequireNoError(t, os.WriteFile(blocker, []byte("file"), 0o600))
+
+		blockedCoverDir := filepath.Join(blocker, "child")
+		readyCheck := testastic.ReadyCheckFunc(func(context.Context) bool { return true })
+
+		mt := newProcessMockT()
+		defer mt.cleanup()
+
+		// when: starting the process with the blocked WithCoverDir path
+		runExpectingFatal(func() {
+			testCLI.Start(mt,
+				readyCheck,
+				testastic.WithArgs("sleep", "2s"),
+				testastic.WithCoverDir(blockedCoverDir),
+			)
+		})
+
+		// then: startup fails fatally with a coverage directory error before launching the process
+		fatal, msg := mt.result()
+		testastic.True(t, fatal)
+		testastic.Contains(t, msg, "failed to create coverage directory")
+	})
+}

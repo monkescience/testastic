@@ -260,7 +260,8 @@
 //	}
 //
 // For CLI binaries, use [Binary.Run] or [Binary.RunWithOptions] (with
-// [WithEnv], [WithStdin], [WithRunTimeout], and [WithWorkDir]) to capture
-// stdout, stderr, and the exit code in a [RunResult]. Use [BuildBinary] for
-// per-test builds or [NewBinary] for pre-built executables.
+// [WithEnv], [WithStdin], [WithRunTimeout], [WithCoverDir], and [WithWorkDir])
+// to capture stdout, stderr, exit code, and coverage directory in a
+// [RunResult]. Use [BuildBinary] for per-test builds or [NewBinary] for
+// pre-built executables.
 package testastic

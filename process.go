@@ -97,6 +97,14 @@ type EnvOption interface {
 	RunOption
 }
 
+// CoverDirOption configures the coverage data directory for [Binary.Start]
+// and [Binary.RunWithOptions].
+type CoverDirOption interface {
+	ProcessOption
+	RunOption
+	isCoverDirOption()
+}
+
 // WorkDirOption configures the working directory for [BuildBinary],
 // [BuildBinaryMain], [Binary.Start], and [Binary.RunWithOptions].
 type WorkDirOption interface {
@@ -174,6 +182,12 @@ func (o coverDirOption) applyProcess(c *processConfig) {
 	c.coverDir = o.dir
 }
 
+func (o coverDirOption) applyRun(c *runConfig) {
+	c.coverDir = o.dir
+}
+
+func (coverDirOption) isCoverDirOption() {}
+
 type buildArgsOption struct{ args []string }
 
 func (o buildArgsOption) applyBuild(c *buildConfig) {
@@ -236,9 +250,12 @@ func WithShutdownTimeout(d time.Duration) ProcessOption {
 	return shutdownTimeoutOption{duration: d}
 }
 
-// WithCoverDir overrides the directory where coverage data files are written.
-// Default: a subdirectory created under t.TempDir().
-func WithCoverDir(dir string) ProcessOption {
+// WithCoverDir overrides the directory where coverage data files are written
+// for [Binary.Start] and [Binary.RunWithOptions]. Missing directories are
+// created automatically before launching the subprocess.
+// Default: a subdirectory created under t.TempDir(), or a per-run subdirectory
+// under the shared coverage directory when [CollectSubprocessCoverage] is active.
+func WithCoverDir(dir string) CoverDirOption {
 	return coverDirOption{dir: dir}
 }
 
@@ -459,7 +476,16 @@ func formatBaseURL(port int) string {
 func setupCoverDir(tb testing.TB, coverDir string) string {
 	tb.Helper()
 
+	const dirPerm = 0o750
+
 	if coverDir != "" {
+		err := os.MkdirAll(coverDir, dirPerm)
+		if err != nil {
+			tb.Fatalf("testastic: failed to create coverage directory: %v", err)
+
+			return ""
+		}
+
 		return coverDir
 	}
 
@@ -468,6 +494,8 @@ func setupCoverDir(tb testing.TB, coverDir string) string {
 		sub, err := os.MkdirTemp(shared, "run-*") //nolint:usetesting // must live under sharedCoverDir
 		if err != nil {
 			tb.Fatalf("testastic: failed to create per-run coverage directory: %v", err)
+
+			return ""
 		}
 
 		return sub
@@ -475,11 +503,11 @@ func setupCoverDir(tb testing.TB, coverDir string) string {
 
 	coverDir = filepath.Join(tb.TempDir(), "coverage")
 
-	const dirPerm = 0o750
-
 	err := os.MkdirAll(coverDir, dirPerm)
 	if err != nil {
 		tb.Fatalf("testastic: failed to create coverage directory: %v", err)
+
+		return ""
 	}
 
 	return coverDir

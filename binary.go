@@ -30,25 +30,28 @@ type Binary struct {
 	tempDir string // non-empty only for BuildBinaryMain, removed by Cleanup
 }
 
-// RunResult contains the captured stdout, stderr, and exit code from a CLI run.
+// RunResult contains the captured stdout, stderr, exit code, and coverage
+// directory from a CLI run.
 type RunResult struct {
 	Stdout   string
 	Stderr   string
 	ExitCode int
+	CoverDir string
 }
 
 // RunOption configures optional behavior for a single [Binary.RunWithOptions]
-// invocation. Use [WithEnv], [WithStdin], [WithRunTimeout], or [WithWorkDir]
-// to create options.
+// invocation. Use [WithEnv], [WithStdin], [WithRunTimeout], [WithCoverDir],
+// or [WithWorkDir] to create options.
 type RunOption interface {
 	applyRun(cfg *runConfig)
 }
 
 type runConfig struct {
-	env     []string
-	stdin   io.Reader
-	timeout time.Duration
-	workDir string
+	env      []string
+	stdin    io.Reader
+	timeout  time.Duration
+	coverDir string
+	workDir  string
 }
 
 // BuildBinary builds a coverage-instrumented Go binary during a regular test
@@ -190,7 +193,7 @@ func (b *Binary) RunWithOptions(tb testing.TB, args []string, opts ...RunOption)
 
 	stdout := &capturedOutput{}
 	stderr := &capturedOutput{}
-	coverDir := setupCoverDir(tb, "")
+	coverDir := setupCoverDir(tb, cfg.coverDir)
 
 	cmd := exec.CommandContext(ctx, b.path, args...) //nolint:gosec // args are from test config
 	cmd.WaitDelay = cfg.timeout
@@ -202,8 +205,9 @@ func (b *Binary) RunWithOptions(tb testing.TB, args []string, opts ...RunOption)
 
 	err := cmd.Run()
 	result := &RunResult{
-		Stdout: stdout.String(),
-		Stderr: stderr.String(),
+		Stdout:   stdout.String(),
+		Stderr:   stderr.String(),
+		CoverDir: coverDir,
 	}
 
 	if cmd.ProcessState != nil {
@@ -314,7 +318,7 @@ func validateRunConfig(tb testing.TB, cfg *runConfig) {
 
 	for _, e := range cfg.env {
 		if strings.HasPrefix(e, "GOCOVERDIR=") {
-			tb.Fatalf("testastic: WithEnv must not include GOCOVERDIR")
+			tb.Fatalf("testastic: WithEnv must not include GOCOVERDIR, use WithCoverDir instead")
 		}
 	}
 
