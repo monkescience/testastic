@@ -42,6 +42,21 @@ func (m comparisonValueMatcher) String() string {
 	return m.expression
 }
 
+type comparisonNilMatcher struct {
+	calls      *atomic.Int32
+	expression string
+}
+
+func (m comparisonNilMatcher) Match(actual any) bool {
+	m.calls.Add(1)
+
+	return actual == nil
+}
+
+func (m comparisonNilMatcher) String() string {
+	return m.expression
+}
+
 func TestAssertJSON_DiagnosticReusesDirectMatcherVerdict(t *testing.T) {
 	t.Parallel()
 
@@ -333,6 +348,12 @@ func writeComparisonExpected(t *testing.T, name, content string) string {
 	return path
 }
 
+func isChangedDiffLine(line string) bool {
+	plain := strings.TrimPrefix(strings.TrimPrefix(line, "\033[31m"), "\033[32m")
+
+	return strings.HasPrefix(plain, "- ") || strings.HasPrefix(plain, "+ ")
+}
+
 func TestStructuredDiagnosticUnequalArrays(t *testing.T) {
 	t.Parallel()
 
@@ -475,4 +496,225 @@ func TestUnorderedMixedObjectAssertions(t *testing.T) {
 			format.assert(t, path, actual, testastic.IgnoreArrayOrder())
 		})
 	}
+}
+
+func TestStructuredDiagnosticMissingMatcher(t *testing.T) {
+	t.Parallel()
+
+	formats := []struct {
+		name   string
+		assert func(testing.TB, string, any, ...testastic.DocumentOption)
+	}{
+		{name: "JSON", assert: testastic.AssertJSON},
+		{name: "YAML", assert: testastic.AssertYAML},
+	}
+
+	for _, format := range formats {
+		t.Run(format.name, func(t *testing.T) {
+			t.Parallel()
+
+			t.Run("missing object key with anyValue shows matcher", func(t *testing.T) {
+				t.Parallel()
+
+				// given: an expected object with a required anyValue key missing from actual
+				expectedFile := writeComparisonExpected(t, "expected", `{"keep":"ok","x":"{{anyValue}}"}`)
+				mt := &mockT{}
+
+				// when: asserting against an object that omits the key
+				format.assert(mt, expectedFile, `{"keep":"ok"}`)
+
+				// then: the failure diff displays the matcher expression instead of null
+				if !mt.failed || mt.fatal {
+					t.Fatalf("expected a nonfatal missing-key mismatch, got: %s", mt.message)
+				}
+
+				if !strings.Contains(mt.message, "{{anyValue}}") {
+					t.Errorf("expected diff to contain {{anyValue}}, got:\n%s", mt.message)
+				}
+
+				if strings.Contains(mt.message, "null") {
+					t.Errorf("expected diff not to contain null, got:\n%s", mt.message)
+				}
+			})
+
+			t.Run("missing object key with custom nil-accepting matcher shows matcher", func(t *testing.T) {
+				t.Parallel()
+
+				// given: a custom matcher that accepts nil on an expected key missing from actual
+				calls := &atomic.Int32{}
+
+				const description = "<custom-nil-matcher>"
+
+				matcherOpt := testastic.WithMatcher("allowNil", func(string) (testastic.Matcher, error) {
+					return comparisonNilMatcher{calls: calls, expression: description}, nil
+				})
+				expectedFile := writeComparisonExpected(t, "expected", `{"keep":"ok","x":"{{allowNil}}"}`)
+				mt := &mockT{}
+
+				// when: asserting against an object that omits the key
+				format.assert(mt, expectedFile, `{"keep":"ok"}`, matcherOpt)
+
+				// then: the failure diff displays the matcher's String output without invoking Match(nil)
+				if !mt.failed || mt.fatal {
+					t.Fatalf("expected a nonfatal missing-key mismatch, got: %s", mt.message)
+				}
+
+				if got := calls.Load(); got != 0 {
+					t.Errorf("Matcher.Match calls = %d, want 0", got)
+				}
+
+				if !strings.Contains(mt.message, description) {
+					t.Errorf("expected diff to contain %q, got:\n%s", description, mt.message)
+				}
+
+				if strings.Contains(mt.message, "null") {
+					t.Errorf("expected diff not to contain null, got:\n%s", mt.message)
+				}
+			})
+
+			t.Run("shorter ordered array with trailing anyValue shows matcher", func(t *testing.T) {
+				t.Parallel()
+
+				// given: an expected ordered array with a trailing anyValue element absent in actual
+				expectedFile := writeComparisonExpected(t, "expected", `[1,"{{anyValue}}"]`)
+				mt := &mockT{}
+
+				// when: asserting against a shorter actual array
+				format.assert(mt, expectedFile, `[1]`)
+
+				// then: the failure diff displays the matcher expression instead of null
+				if !mt.failed || mt.fatal {
+					t.Fatalf("expected a nonfatal array length mismatch, got: %s", mt.message)
+				}
+
+				if !strings.Contains(mt.message, "{{anyValue}}") {
+					t.Errorf("expected diff to contain {{anyValue}}, got:\n%s", mt.message)
+				}
+
+				if strings.Contains(mt.message, "null") {
+					t.Errorf("expected diff not to contain null, got:\n%s", mt.message)
+				}
+			})
+
+			t.Run("unordered array with missing anyValue element shows matcher", func(t *testing.T) {
+				t.Parallel()
+
+				// given: an expected unordered array with a missing anyValue element
+				expectedFile := writeComparisonExpected(t, "expected", `[1,"{{anyValue}}"]`)
+				mt := &mockT{}
+
+				// when: asserting against a shorter actual array with IgnoreArrayOrder
+				format.assert(mt, expectedFile, `[1]`, testastic.IgnoreArrayOrder())
+
+				// then: the failure diff displays the matcher expression instead of null
+				if !mt.failed || mt.fatal {
+					t.Fatalf("expected a nonfatal unordered array length mismatch, got: %s", mt.message)
+				}
+
+				if !strings.Contains(mt.message, "{{anyValue}}") {
+					t.Errorf("expected diff to contain {{anyValue}}, got:\n%s", mt.message)
+				}
+
+				if strings.Contains(mt.message, "null") {
+					t.Errorf("expected diff not to contain null, got:\n%s", mt.message)
+				}
+			})
+
+			t.Run("present null matching anyValue is suppressed from diff", func(t *testing.T) {
+				t.Parallel()
+
+				// given: an expected object with anyValue matched by an explicit null and another failing key
+				expectedFile := writeComparisonExpected(t, "expected", `{"x":"{{anyValue}}","status":"expected"}`)
+				mt := &mockT{}
+
+				// when: asserting against actual with explicit null for x and a changed status
+				format.assert(mt, expectedFile, `{"x":null,"status":"actual"}`)
+
+				// then: the matched anyValue key is rendered as unchanged null without diff noise
+				if !mt.failed || mt.fatal {
+					t.Fatalf("expected a nonfatal status mismatch, got: %s", mt.message)
+				}
+
+				if strings.Contains(mt.message, "{{anyValue}}") {
+					t.Errorf("expected matched anyValue to be suppressed from diff, got:\n%s", mt.message)
+				}
+
+				for line := range strings.SplitSeq(mt.message, "\n") {
+					if isChangedDiffLine(line) && strings.Contains(line, "null") {
+						t.Errorf("expected matched null key not to appear as a changed diff line, got:\n%s", mt.message)
+					}
+				}
+			})
+
+			t.Run("present null array element matching anyValue is suppressed from diff", func(t *testing.T) {
+				t.Parallel()
+
+				// given: an expected array with anyValue matched by an explicit null and a second failing element
+				expectedFile := writeComparisonExpected(t, "expected", `["{{anyValue}}","expected"]`)
+				mt := &mockT{}
+
+				// when: asserting against actual with explicit null at index 0 and a changed element at index 1
+				format.assert(mt, expectedFile, `[null,"actual"]`)
+
+				// then: the matched null element stays unchanged context without showing anyValue
+				if !mt.failed || mt.fatal {
+					t.Fatalf("expected a nonfatal element mismatch, got: %s", mt.message)
+				}
+
+				if strings.Contains(mt.message, "{{anyValue}}") {
+					t.Errorf("expected matched anyValue to be suppressed from diff, got:\n%s", mt.message)
+				}
+
+				for line := range strings.SplitSeq(mt.message, "\n") {
+					if isChangedDiffLine(line) && strings.Contains(line, "null") {
+						t.Errorf("expected matched null element not to appear as a changed diff line, got:\n%s", mt.message)
+					}
+				}
+			})
+
+			t.Run("missing object key with ignore matcher remains ignored", func(t *testing.T) {
+				t.Parallel()
+
+				// given: an expected object with an ignored key missing from actual and another failing key
+				expectedFile := writeComparisonExpected(t, "expected", `{"ignored":"{{ignore}}","status":"expected"}`)
+				mt := &mockT{}
+
+				// when: asserting against actual without the ignored key and with a changed status
+				format.assert(mt, expectedFile, `{"status":"actual"}`)
+
+				// then: the missing ignored key is omitted from the failure diff
+				if !mt.failed || mt.fatal {
+					t.Fatalf("expected a nonfatal status mismatch, got: %s", mt.message)
+				}
+
+				if strings.Contains(mt.message, "{{ignore}}") || strings.Contains(mt.message, "ignored") {
+					t.Errorf("expected missing ignored key to stay omitted from diff, got:\n%s", mt.message)
+				}
+			})
+		})
+	}
+
+	t.Run("YAML missing stream document with root anyValue shows matcher", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an expected YAML stream whose second document is a root anyValue matcher
+		expectedFile := writeComparisonExpected(t, "expected.yaml", "name: first\n---\n{{anyValue}}\n")
+		mt := &mockT{}
+
+		// when: asserting against a YAML stream missing the second document
+		testastic.AssertYAML(mt, expectedFile, "name: first\n")
+
+		// then: the failure diff displays the matcher expression instead of null
+		if !mt.failed || mt.fatal {
+			t.Fatalf("expected a nonfatal missing-document mismatch, got: %s", mt.message)
+		}
+
+		if !strings.Contains(mt.message, "{{anyValue}}") {
+			t.Errorf("expected diff to contain {{anyValue}}, got:\n%s", mt.message)
+		}
+
+		if strings.Contains(mt.message, "null") {
+			t.Errorf("expected diff not to contain null, got:\n%s", mt.message)
+		}
+	})
 }

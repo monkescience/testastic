@@ -139,7 +139,7 @@ func compareYAMLDocuments(expected, actual yamlDocuments, cfg *config) yamlCompa
 				Path: document.path, Expected: expected[index], Actual: nil, Type: diffRemoved,
 			})
 			result.documents[index] = treeComparison{
-				expected: expected[index], path: document.path, config: document.config,
+				expected: expected[index], actualMissing: true, path: document.path, config: document.config,
 			}
 		default:
 			comparison := compareTree(expected[index], actual[index], document.path, document.config)

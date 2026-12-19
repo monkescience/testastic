@@ -12,12 +12,13 @@ type comparisonTrace struct {
 }
 
 type treeComparison struct {
-	differences []difference
-	expected    any
-	actual      any
-	path        string
-	config      *config
-	trace       comparisonTrace
+	differences   []difference
+	expected      any
+	actual        any
+	actualMissing bool
+	path          string
+	config        *config
+	trace         comparisonTrace
 }
 
 type treeDiagnostic struct {
@@ -57,13 +58,17 @@ func compareChild(expected, actual any, path string, cfg *config, trace *compari
 
 func (c treeComparison) diagnostic() treeDiagnostic {
 	return treeDiagnostic{
-		expected: diagnosticExpected(c.expected, c.actual, c.path, c.config, c.trace),
+		expected: diagnosticExpected(c.expected, c.actual, !c.actualMissing, c.path, c.config, c.trace),
 		actual:   diagnosticActual(c.actual, c.path, c.config),
 	}
 }
 
-func diagnosticExpected(expected, actual any, path string, cfg *config, trace comparisonTrace) any {
+func diagnosticExpected(expected, actual any, exists bool, path string, cfg *config, trace comparisonTrace) any {
 	if m, ok := expected.(Matcher); ok {
+		if !exists {
+			return m.String()
+		}
+
 		matched := trace.matched
 		if !trace.matcherChecked {
 			matched = m.Match(actual)
@@ -78,12 +83,19 @@ func diagnosticExpected(expected, actual any, path string, cfg *config, trace co
 
 	switch exp := expected.(type) {
 	case map[string]any:
-		actMap, _ := actual.(map[string]any)
+		var actMap map[string]any
+		if exists {
+			actMap, _ = actual.(map[string]any)
+		}
 
 		return diagnosticExpectedMap(exp, actMap, path, cfg, trace)
 
 	case []any:
-		actArr, _ := actual.([]any)
+		var actArr []any
+		if exists {
+			actArr, _ = actual.([]any)
+		}
+
 		if cfg.ShouldIgnoreArrayOrder(path) {
 			return diagnosticUnordered(exp, actArr, path, cfg, trace.alignment)
 		}
@@ -92,12 +104,14 @@ func diagnosticExpected(expected, actual any, path string, cfg *config, trace co
 
 		for i, val := range exp {
 			var actVal any
-			if i < len(actArr) {
+
+			childExists := i < len(actArr)
+			if childExists {
 				actVal = actArr[i]
 			}
 
 			childPath := fmt.Sprintf("%s[%d]", path, i)
-			result[i] = diagnosticExpected(val, actVal, childPath, cfg, trace.children[childPath])
+			result[i] = diagnosticExpected(val, actVal, childExists, childPath, cfg, trace.children[childPath])
 		}
 
 		return result
@@ -127,7 +141,7 @@ func diagnosticExpectedMap(
 			continue
 		}
 
-		result[key] = diagnosticExpected(val, actVal, childPath, cfg, trace.children[key])
+		result[key] = diagnosticExpected(val, actVal, exists, childPath, cfg, trace.children[key])
 	}
 
 	return result
@@ -170,7 +184,8 @@ func diagnosticUnordered(expected, actual []any, path string, cfg *config, align
 	for ; unmatchedIndex < len(matches.unmatchedExpected); unmatchedIndex++ {
 		expectedIndex := matches.unmatchedExpected[unmatchedIndex]
 		childPath := fmt.Sprintf("%s[%d]", path, expectedIndex)
-		result = append(result, diagnosticExpected(expected[expectedIndex], nil, childPath, cfg, comparisonTrace{}))
+		result = append(result,
+			diagnosticExpected(expected[expectedIndex], nil, false, childPath, cfg, comparisonTrace{}))
 	}
 
 	return result
