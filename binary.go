@@ -124,8 +124,13 @@ func BuildBinaryMain(m *testing.M, importPath string, opts ...BuildOption) *Bina
 }
 
 // NewBinary returns a reusable handle for a pre-built binary path.
+//
+// Relative paths containing a path separator are resolved to an absolute path
+// against the current working directory so subsequent working directory changes
+// (such as [WithWorkDir] or [testing.T.Chdir]) still locate the binary. Bare
+// command names without path separators remain unchanged for PATH lookup.
 func NewBinary(binaryPath string) *Binary {
-	return &Binary{path: binaryPath}
+	return &Binary{path: resolveBinaryPath(binaryPath, filepath.Abs)}
 }
 
 // Path returns the filesystem path to the binary.
@@ -293,6 +298,23 @@ func WithStdin(r io.Reader) RunOption {
 // Default: 30 seconds.
 func WithRunTimeout(d time.Duration) RunOption {
 	return runTimeoutOption{duration: d}
+}
+
+func resolveBinaryPath(binaryPath string, abs func(string) (string, error)) string {
+	if binaryPath == "" || filepath.IsAbs(binaryPath) || !hasPathSeparator(binaryPath) {
+		return binaryPath
+	}
+
+	absPath, err := abs(binaryPath)
+	if err != nil {
+		return binaryPath
+	}
+
+	return absPath
+}
+
+func hasPathSeparator(path string) bool {
+	return strings.ContainsRune(path, filepath.Separator) || strings.ContainsRune(path, '/')
 }
 
 func newRunConfig(binary *Binary, opts []RunOption) *runConfig {

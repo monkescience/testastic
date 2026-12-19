@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1258,4 +1260,269 @@ func newRunMockT(ctx context.Context) *runMockT {
 
 func (m *runMockT) Context() context.Context {
 	return m.contextFunc()
+}
+
+func TestNewBinary(t *testing.T) {
+	t.Parallel()
+
+	t.Run("preserves bare command name for PATH lookup", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a bare executable name available on PATH and an alternate work dir
+		otherDir := t.TempDir()
+
+		// when: wrapping the bare name with NewBinary and running it in another working directory
+		bin := testastic.NewBinary("go")
+		result := bin.RunWithOptions(t, []string{"version"}, testastic.WithWorkDir(otherDir))
+
+		// then: Path remains the bare name and the command runs via PATH
+		if bin.Path() != "go" {
+			t.Errorf("got Path %q, want %q", bin.Path(), "go")
+		}
+
+		if result.ExitCode != 0 {
+			t.Errorf("got exit code %d, want 0", result.ExitCode)
+		}
+
+		if !strings.Contains(result.Stdout, "go version") {
+			t.Errorf("expected go version output, got %q", result.Stdout)
+		}
+	})
+
+	t.Run("leaves absolute path unchanged", func(t *testing.T) {
+		t.Parallel()
+
+		// given: already-absolute binary paths including an uncleaned path
+		sep := string(filepath.Separator)
+		cleanAbs := testCLI.Path()
+		uncleanAbs := filepath.Join(t.TempDir(), "dir") + sep + ".." + sep + "tool"
+
+		// when: wrapping the absolute paths with NewBinary
+		cleanBin := testastic.NewBinary(cleanAbs)
+		uncleanBin := testastic.NewBinary(uncleanAbs)
+
+		// then: Path remains unchanged for both
+		if cleanBin.Path() != cleanAbs {
+			t.Errorf("got Path %q, want %q", cleanBin.Path(), cleanAbs)
+		}
+
+		if uncleanBin.Path() != uncleanAbs {
+			t.Errorf("got Path %q, want %q", uncleanBin.Path(), uncleanAbs)
+		}
+	})
+
+	t.Run("leaves empty path unchanged and fails fatally on Run and Start", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a Binary created with an empty path and non-exiting test doubles
+		bin := testastic.NewBinary("")
+		runMT := newBuildValidationMockT(t)
+		startMT := newBuildValidationMockT(t)
+
+		// when: running and starting the empty-path binary
+		runResult := bin.Run(runMT, "stdout", "ignored")
+		proc := bin.Start(startMT, testastic.ReadyCheckFunc(func(context.Context) bool { return true }))
+
+		// then: Path is empty and both Run and Start fail fatally
+		if bin.Path() != "" {
+			t.Errorf("got Path %q, want empty string", bin.Path())
+		}
+
+		if !runMT.fatal {
+			t.Error("expected Run on empty binary path to fail fatally")
+		}
+
+		if runResult != nil {
+			t.Errorf("expected nil RunResult, got %v", runResult)
+		}
+
+		if !strings.Contains(runMT.message, "binary path is empty") {
+			t.Errorf("unexpected Run error message: %s", runMT.message)
+		}
+
+		if !startMT.fatal {
+			t.Error("expected Start on empty binary path to fail fatally")
+		}
+
+		if proc != nil {
+			t.Errorf("expected nil Process, got %v", proc)
+		}
+
+		if !strings.Contains(startMT.message, "binary path is empty") {
+			t.Errorf("unexpected Start error message: %s", startMT.message)
+		}
+	})
+}
+
+func TestNewBinary_relativePath(t *testing.T) {
+	t.Run("resolves relative path for RunWithOptions with WithWorkDir", func(t *testing.T) {
+		// given: a fixture CLI binary built into a temp directory entered via t.Chdir and another work dir
+		binDir := t.TempDir()
+		otherDir := t.TempDir()
+		name := testBinaryName("testcli")
+		builtPath := filepath.Join(binDir, name)
+		buildTestFixtureBinary(t, "./testdata/testcli", builtPath)
+
+		builtInfo, err := os.Stat(builtPath)
+		if err != nil {
+			t.Fatalf("failed to stat built binary: %v", err)
+		}
+
+		otherDirInfo, err := os.Stat(otherDir)
+		if err != nil {
+			t.Fatalf("failed to stat other dir: %v", err)
+		}
+
+		t.Chdir(binDir)
+
+		// when: wrapping the relative path and executing RunWithOptions in another directory
+		bin := testastic.NewBinary("./" + name)
+		result := bin.RunWithOptions(t, []string{"cwd"}, testastic.WithWorkDir(otherDir))
+
+		// then: Path resolves to the built binary and RunWithOptions runs in the target work dir
+		if !filepath.IsAbs(bin.Path()) {
+			t.Errorf("expected absolute Path, got %q", bin.Path())
+		}
+
+		resolvedInfo, err := os.Stat(bin.Path())
+		if err != nil {
+			t.Fatalf("failed to stat resolved binary %q: %v", bin.Path(), err)
+		}
+
+		if !os.SameFile(builtInfo, resolvedInfo) {
+			t.Errorf("got resolved Path %q, want same file as %q", bin.Path(), builtPath)
+		}
+
+		if result.ExitCode != 0 {
+			t.Errorf("got exit code %d, want 0", result.ExitCode)
+		}
+
+		actualDirInfo, err := os.Stat(result.Stdout)
+		if err != nil {
+			t.Fatalf("failed to stat actual dir %q: %v", result.Stdout, err)
+		}
+
+		if !os.SameFile(otherDirInfo, actualDirInfo) {
+			t.Errorf("got cwd %q, want same file as %q", result.Stdout, otherDir)
+		}
+	})
+
+	t.Run("resolves relative path for Start with WithWorkDir", func(t *testing.T) {
+		// given: a fixture service binary built into a temp directory entered via t.Chdir and another work dir
+		binDir := t.TempDir()
+		otherDir := t.TempDir()
+		name := testBinaryName("testservice")
+		builtPath := filepath.Join(binDir, name)
+		buildTestFixtureBinary(t, "./testdata/testservice", builtPath)
+
+		otherDirInfo, err := os.Stat(otherDir)
+		if err != nil {
+			t.Fatalf("failed to stat other dir: %v", err)
+		}
+
+		port := nextPort()
+
+		t.Chdir(binDir)
+
+		// when: wrapping the relative path and starting the service in another working directory
+		bin := testastic.NewBinary("./" + name)
+		proc := bin.Start(t,
+			testastic.HTTPCheck(port, "/health"),
+			testastic.WithPort(port),
+			testastic.WithEnv(fmt.Sprintf("PORT=%d", port)),
+			testastic.WithWorkDir(otherDir),
+			testastic.WithReadyTimeout(10*time.Second),
+		)
+
+		resp := doGet(t, proc.URL()+"/cwd")
+		defer resp.Body.Close() //nolint:errcheck // test cleanup
+
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatalf("failed to read /cwd response: %v", err)
+		}
+
+		// then: Path is absolute and the started service runs inside the target work dir
+		if !filepath.IsAbs(bin.Path()) {
+			t.Errorf("expected absolute Path, got %q", bin.Path())
+		}
+
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("got status %d, want %d", resp.StatusCode, http.StatusOK)
+		}
+
+		actualDirInfo, err := os.Stat(string(body))
+		if err != nil {
+			t.Fatalf("failed to stat actual dir %q: %v", string(body), err)
+		}
+
+		if !os.SameFile(otherDirInfo, actualDirInfo) {
+			t.Errorf("got cwd %q, want same file as %q", string(body), otherDir)
+		}
+	})
+
+	t.Run("resolves nested relative path before a subsequent t.Chdir", func(t *testing.T) {
+		// given: a fixture CLI binary inside a subdirectory of a temp dir entered via t.Chdir
+		binDir := t.TempDir()
+		otherDir := t.TempDir()
+		name := testBinaryName("testcli")
+		builtPath := filepath.Join(binDir, "bin", name)
+		buildTestFixtureBinary(t, "./testdata/testcli", builtPath)
+
+		otherDirInfo, err := os.Stat(otherDir)
+		if err != nil {
+			t.Fatalf("failed to stat other dir: %v", err)
+		}
+
+		t.Chdir(binDir)
+
+		// when: wrapping the nested relative path, changing directory with t.Chdir, and running the binary
+		bin := testastic.NewBinary(filepath.Join("bin", name))
+
+		t.Chdir(otherDir)
+
+		result := bin.Run(t, "cwd")
+
+		// then: Path is absolute and Run succeeds in the new working directory
+		if !filepath.IsAbs(bin.Path()) {
+			t.Errorf("expected absolute Path, got %q", bin.Path())
+		}
+
+		if result.ExitCode != 0 {
+			t.Errorf("got exit code %d, want 0", result.ExitCode)
+		}
+
+		actualDirInfo, err := os.Stat(result.Stdout)
+		if err != nil {
+			t.Fatalf("failed to stat actual dir %q: %v", result.Stdout, err)
+		}
+
+		if !os.SameFile(otherDirInfo, actualDirInfo) {
+			t.Errorf("got cwd %q, want same file as %q", result.Stdout, otherDir)
+		}
+	})
+}
+
+func testBinaryName(base string) string {
+	if runtime.GOOS == "windows" {
+		return base + ".exe"
+	}
+
+	return base
+}
+
+func buildTestFixtureBinary(t *testing.T, importPath, outputPath string) {
+	t.Helper()
+
+	err := os.MkdirAll(filepath.Dir(outputPath), 0o700)
+	if err != nil {
+		t.Fatalf("failed to create output dir: %v", err)
+	}
+
+	cmd := exec.CommandContext(t.Context(), "go", "build", "-o", outputPath, importPath)
+
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("go build %s failed: %v\n%s", importPath, err, output)
+	}
 }

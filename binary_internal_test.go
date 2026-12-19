@@ -2,9 +2,88 @@ package testastic
 
 import (
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 )
+
+func TestResolveBinaryPath(t *testing.T) {
+	t.Parallel()
+
+	t.Run("retains original relative path when abs returns an error", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a relative path with a separator and an abs function that returns an error
+		absCalled := false
+		failingAbs := func(string) (string, error) {
+			absCalled = true
+
+			return "", errors.New("getwd failed")
+		}
+
+		// when: resolving the binary path
+		got := resolveBinaryPath("./bin/app", failingAbs)
+
+		// then: abs is invoked and the original relative path is preserved
+		if !absCalled {
+			t.Error("expected abs function to be called")
+		}
+
+		if got != "./bin/app" {
+			t.Errorf("got %q, want %q", got, "./bin/app")
+		}
+	})
+
+	t.Run("skips abs for empty, bare, and already-absolute paths", func(t *testing.T) {
+		t.Parallel()
+
+		absPath := filepath.Join(t.TempDir(), "app")
+
+		tests := []struct {
+			name string
+			path string
+		}{
+			{
+				name: "empty path",
+				path: "",
+			},
+			{
+				name: "bare executable name",
+				path: "jq",
+			},
+			{
+				name: "already absolute path",
+				path: absPath,
+			},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				// given: a path that should not be resolved via filepath.Abs
+				absCalled := false
+				spyAbs := func(string) (string, error) {
+					absCalled = true
+
+					return "/unexpected/path", nil
+				}
+
+				// when: resolving the binary path
+				got := resolveBinaryPath(tc.path, spyAbs)
+
+				// then: abs is not called and the original path is returned unchanged
+				if absCalled {
+					t.Error("expected abs function not to be called")
+				}
+
+				if got != tc.path {
+					t.Errorf("got %q, want %q", got, tc.path)
+				}
+			})
+		}
+	})
+}
 
 func TestNewRunCommand_WaitDelay(t *testing.T) {
 	t.Parallel()
