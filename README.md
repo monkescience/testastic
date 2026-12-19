@@ -145,6 +145,10 @@ AssertJSON(t, expected, actual, IgnoreArrayOrderAt("$.items", "$.tags"))
 AssertYAML(t, expected, actual, WithDelimiters("[[", "]]"))
 AssertYAML(t, expected, actual, DisableMatchers())
 
+// Control diff context on failure (auto-windows above 50 lines with 3 lines of context)
+AssertJSON(t, expected, actual, WithDiffContext(5))
+AssertJSON(t, expected, actual, FullDiff())
+
 // Add context to failure messages
 AssertJSON(t, expected, actual, WithMessage("user creation response"))
 AssertJSON(t, expected, actual, WithMessagef("user %d response", userID))
@@ -445,3 +449,5 @@ testastic: assertion failed
     "age": 30
   }
 ```
+
+Documents up to 50 lines render in full. Larger documents automatically collapse unchanged regions into unified diff hunks (`@@ -start,count +start,count @@`) with 3 lines of surrounding context. Pass `WithDiffContext(n)` to customize the context window or `FullDiff()` to always print the entire document.

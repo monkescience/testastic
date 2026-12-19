@@ -6,22 +6,14 @@ import (
 	"strings"
 )
 
-func formatHTMLDiffInline(diagnostic htmlDiagnostic) string {
+func formatHTMLDiffInline(diagnostic htmlDiagnostic, opts diffFormatOptions) string {
 	expHTML := renderPrettyHTML(diagnostic.expected, 0)
 	actHTML := renderPrettyHTML(diagnostic.actual, 0)
 
 	expLines := strings.Split(expHTML, "\n")
 	actLines := strings.Split(actHTML, "\n")
-	diff := computeDiff(expLines, actLines)
 
-	var sb strings.Builder
-
-	for _, line := range diff {
-		sb.WriteString(line)
-		sb.WriteString("\n")
-	}
-
-	return sb.String()
+	return formatDiffLines(expLines, actLines, opts)
 }
 
 func diagnosticHTMLNodes(

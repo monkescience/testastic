@@ -60,6 +60,8 @@
 //	    testastic.IgnoreFields("id", "timestamp"),  // exclude JSON/YAML fields
 //	    testastic.WithDelimiters("[[", "]]"),       // override matcher delimiters
 //	    testastic.DisableMatchers(),                // treat expected file literally
+//	    testastic.WithDiffContext(5),               // set diff context lines per hunk
+//	    testastic.FullDiff(),                       // always show every unchanged line
 //	    testastic.WithMessage("user creation"),     // custom failure message
 //	    testastic.WithMessagef("user %d", userID),  // formatted failure message
 //	)
@@ -93,6 +95,12 @@
 // Diff rendering follows terminal environment conventions. NO_COLOR disables
 // ANSI colors, FORCE_COLOR enables them, CI disables them by default, and
 // TERM=dumb disables them. NO_COLOR takes precedence.
+//
+// Small document failure diffs (up to 50 lines) render every line in full.
+// Larger documents automatically collapse unchanged regions into unified diff
+// hunks (@@ -start,count +start,count @@) with 3 lines of context around each
+// changed block. Use [WithDiffContext] to override the context line count or
+// [FullDiff] to render every unchanged line regardless of document size.
 //
 // The -update flag is honored too, but only when your package registers it,
 // since the test binary rejects flags it does not define:

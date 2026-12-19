@@ -114,7 +114,11 @@ func handleJSONDiffs(
 	}
 
 	msg := formatAssertionMessage("AssertJSON", path, cfg.Message)
-	tb.Errorf("testastic: assertion failed\n\n  %s\n%s", msg, formatJSONDiffInline(comparison.diagnostic()))
+	tb.Errorf(
+		"testastic: assertion failed\n\n  %s\n%s",
+		msg,
+		formatJSONDiffInline(comparison.diagnostic(), cfg.diffOptions()),
+	)
 
 	return false
 }

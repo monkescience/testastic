@@ -56,7 +56,7 @@ func benchmarkStructuredComparison(b *testing.B, format, kind string, failing bo
 		for b.Loop() {
 			comparison := compareTree(expected, actual, "$", cfg)
 			if len(comparison.differences) > 0 {
-				formatJSONDiffInline(comparison.diagnostic())
+				formatJSONDiffInline(comparison.diagnostic(), cfg.diffOptions())
 			}
 		}
 
@@ -71,7 +71,8 @@ func benchmarkStructuredComparison(b *testing.B, format, kind string, failing bo
 	for b.Loop() {
 		comparison := compareYAMLDocuments(expectedDocuments, actualDocuments, cfg)
 		if len(comparison.differences) > 0 {
-			formatYAMLDiffInline(comparison.diagnostic())
+			expDocs, actDocs := comparison.diagnostic()
+			formatYAMLDiffInline(expDocs, actDocs, cfg.diffOptions())
 		}
 	}
 }

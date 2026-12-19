@@ -75,7 +75,7 @@ func AssertFile(tb testing.TB, expectedFile string, actual any, opts ...Document
 
 	msg := formatAssertionMessage("AssertFile", expectedFile, cfg.Message)
 	tb.Errorf("testastic: assertion failed\n\n  %s\n%s",
-		msg, formatFileDiffInline(comparison.displayExpected, actualLines))
+		msg, formatDiffLines(comparison.displayExpected, actualLines, cfg.diffOptions()))
 }
 
 func fileToString(v any) (string, error) {

@@ -82,9 +82,10 @@ func handleYAMLDiffs(
 		return true
 	}
 
+	expDocs, actDocs := comparison.diagnostic()
 	msg := formatAssertionMessage("AssertYAML", path, cfg.Message)
 	tb.Errorf("testastic: assertion failed\n\n  %s\n%s",
-		msg, formatYAMLDiffInline(comparison.diagnostic()))
+		msg, formatYAMLDiffInline(expDocs, actDocs, cfg.diffOptions()))
 
 	return false
 }

@@ -22,8 +22,8 @@ type optionMeta struct {
 // DocumentOption configures the behavior of document assertions ([AssertJSON],
 // [AssertYAML], [AssertHTML], [AssertFile], and their Require counterparts).
 // Use the provided option constructors (such as [IgnoreFields],
-// [IgnoreArrayOrder], [WithMatcher], [WithMessage], and [WithMessagef]) to
-// create options.
+// [IgnoreArrayOrder], [WithMatcher], [WithDiffContext], [FullDiff],
+// [WithMessage], and [WithMessagef]) to create options.
 type DocumentOption interface {
 	applyDocument(cfg *config)
 }
@@ -94,11 +94,18 @@ type config struct {
 	CloseDelim      string
 	DelimErrors     []error
 
+	DiffContextMode   diffContextMode
+	DiffContextLines  int
+	DiffContextErrors []error
+
 	// applied tracks which options were set for validation.
 	applied []optionMeta
 }
 
-var errInvalidDelimiters = errors.New("delimiters must not be empty")
+var (
+	errInvalidDelimiters   = errors.New("delimiters must not be empty")
+	errNegativeDiffContext = errors.New("diff context lines must not be negative")
+)
 
 const (
 	assertJSON assertType = "json"
@@ -173,6 +180,44 @@ func WithDelimiters(left, right string) DocumentOption {
 
 		c.OpenDelim = left
 		c.CloseDelim = right
+	})
+}
+
+// WithDiffContext sets the number of unchanged context lines shown before and
+// after each changed block in document failure diffs, using unified diff hunk
+// headers (@@ -start,count +start,count @@) when unchanged regions are
+// collapsed.
+//
+// By default, documents up to 50 lines render in full, and larger documents
+// render unified hunks with 3 lines of context. Passing a negative value fails
+// the assertion fatally, even if another diff context option follows. Use
+// [FullDiff] to always render every unchanged line. When combined with
+// [FullDiff] or repeated, the last option wins.
+func WithDiffContext(lines int) DocumentOption {
+	return documentOptionFunc(func(c *config) {
+		if lines < 0 {
+			c.DiffContextErrors = append(
+				c.DiffContextErrors,
+				fmt.Errorf("invalid diff context (%d): %w", lines, errNegativeDiffContext),
+			)
+
+			return
+		}
+
+		c.DiffContextMode = diffContextFixed
+		c.DiffContextLines = lines
+	})
+}
+
+// FullDiff forces document failure diffs to render every unchanged line of the
+// document without collapsing regions into context-windowed hunks.
+//
+// When combined with [WithDiffContext], the last option wins (any negative
+// [WithDiffContext] still fails validation fatally).
+func FullDiff() DocumentOption {
+	return documentOptionFunc(func(c *config) {
+		c.DiffContextMode = diffContextFull
+		c.DiffContextLines = 0
 	})
 }
 
@@ -371,6 +416,12 @@ func validateDocumentConfig(tb testing.TB, assertName string, target assertType,
 		return false
 	}
 
+	if len(cfg.DiffContextErrors) > 0 {
+		tb.Fatalf("testastic: invalid diff context option for %s: %v", assertName, errors.Join(cfg.DiffContextErrors...))
+
+		return false
+	}
+
 	if unsupported := cfg.validateOptions(target); len(unsupported) > 0 {
 		tb.Fatalf("testastic: unsupported options for %s: %s", assertName, strings.Join(unsupported, ", "))
 
@@ -438,6 +489,13 @@ func (c *config) matcherOptions() matcherCompileOptions {
 		openDelim:  openDelim,
 		closeDelim: closeDelim,
 		disabled:   c.DisableMatchers,
+	}
+}
+
+func (c *config) diffOptions() diffFormatOptions {
+	return diffFormatOptions{
+		mode:         c.DiffContextMode,
+		contextLines: c.DiffContextLines,
 	}
 }
 

@@ -80,7 +80,11 @@ func handleHTMLDiffs(tb testing.TB, path string, comparison htmlComparison) {
 	}
 
 	msg := formatAssertionMessage("AssertHTML", path, comparison.config.Message)
-	tb.Errorf("testastic: assertion failed\n\n  %s\n%s", msg, formatHTMLDiffInline(comparison.diagnostic()))
+	tb.Errorf(
+		"testastic: assertion failed\n\n  %s\n%s",
+		msg,
+		formatHTMLDiffInline(comparison.diagnostic(), comparison.config.diffOptions()),
+	)
 }
 
 func toHTMLBytes(v any) ([]byte, error) {
