@@ -3,6 +3,7 @@ package testastic_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -762,6 +763,357 @@ func TestHTMLPathOptionsAndIgnoreFieldsRestrictions(t *testing.T) {
 
 		if !strings.Contains(mtYAML.message, "app.version") {
 			t.Errorf("expected app.version in YAML diff:\n%s", mtYAML.message)
+		}
+	})
+}
+
+func TestIgnoreAttributeAtValidation(t *testing.T) {
+	t.Parallel()
+
+	invalidCases := []struct {
+		name  string
+		entry string
+	}{
+		{name: "empty entry", entry: ""},
+		{name: "missing at separator", entry: "html > body > div"},
+		{name: "empty element path", entry: "@class"},
+		{name: "empty attribute name", entry: "html > body > div@"},
+		{name: "whitespace-only element path", entry: "   @class"},
+		{name: "whitespace-only attribute name", entry: "html > body > div@   "},
+	}
+
+	for _, tc := range invalidCases {
+		t.Run("rejects "+tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// given: an expected HTML file and a malformed IgnoreAttributeAt entry
+			path := filepath.Join(t.TempDir(), "expected.html")
+			writeTestFile(t, path, `<div class="a">ok</div>`)
+
+			mt := &mockT{}
+
+			// when: asserting HTML with the malformed IgnoreAttributeAt entry
+			testastic.AssertHTML(mt, path, `<div class="a">ok</div>`, testastic.IgnoreAttributeAt(tc.entry))
+
+			// then: the assertion fails fatally and names the assertion and invalid entry
+			if !mt.fatal {
+				t.Errorf("expected IgnoreAttributeAt(%q) to fail fatally", tc.entry)
+			}
+
+			wantEntry := fmt.Sprintf("IgnoreAttributeAt(%q)", tc.entry)
+			if !strings.Contains(mt.message, "AssertHTML") || !strings.Contains(mt.message, wantEntry) {
+				t.Errorf("expected fatal message naming AssertHTML and %s, got:\n%s", wantEntry, mt.message)
+			}
+		})
+	}
+
+	t.Run("rejects malformed entry mixed with valid entries", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an expected HTML file and IgnoreAttributeAt with one valid and one invalid entry
+		path := filepath.Join(t.TempDir(), "expected.html")
+		writeTestFile(t, path, `<div class="a">ok</div>`)
+
+		mt := &mockT{}
+
+		// when: asserting HTML with mixed valid and invalid IgnoreAttributeAt entries
+		testastic.AssertHTML(mt, path, `<div class="b">ok</div>`,
+			testastic.IgnoreAttributeAt("html > body > div@class", "html > body > div"),
+		)
+
+		// then: validation fails fatally and identifies the invalid entry
+		if !mt.fatal {
+			t.Error("expected mixed valid and invalid IgnoreAttributeAt entries to fail fatally")
+		}
+
+		if !strings.Contains(mt.message, `IgnoreAttributeAt("html > body > div")`) {
+			t.Errorf("expected invalid entry in message, got:\n%s", mt.message)
+		}
+	})
+
+	t.Run("reports unsupported option before path validation on non-HTML assertions", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected JSON, YAML, and text files
+		dir := t.TempDir()
+		jsonPath := filepath.Join(dir, "a.json")
+		yamlPath := filepath.Join(dir, "a.yaml")
+		filePath := filepath.Join(dir, "a.txt")
+
+		writeTestFile(t, jsonPath, `{"a":1}`)
+		writeTestFile(t, yamlPath, "a: 1\n")
+		writeTestFile(t, filePath, "a\n")
+
+		mtJSON := &mockT{}
+		mtYAML := &mockT{}
+		mtFile := &mockT{}
+
+		// when: passing a malformed IgnoreAttributeAt option to non-HTML assertions
+		testastic.AssertJSON(mtJSON, jsonPath, `{"a":1}`, testastic.IgnoreAttributeAt("missing-at"))
+		testastic.AssertYAML(mtYAML, yamlPath, "a: 1\n", testastic.IgnoreAttributeAt("missing-at"))
+		testastic.AssertFile(mtFile, filePath, "a\n", testastic.IgnoreAttributeAt("missing-at"))
+
+		// then: all fail fatally reporting unsupported option rather than invalid path
+		for _, mt := range []*mockT{mtJSON, mtYAML, mtFile} {
+			if !mt.fatal {
+				t.Error("expected IgnoreAttributeAt on non-HTML assertion to fail fatally")
+			}
+
+			if !strings.Contains(mt.message, "unsupported options") || !strings.Contains(mt.message, "IgnoreAttributeAt") {
+				t.Errorf("expected unsupported options error, got:\n%s", mt.message)
+			}
+		}
+	})
+}
+
+func TestIgnoreArrayOrderAtValidation(t *testing.T) {
+	t.Parallel()
+
+	invalidCases := []struct {
+		name string
+		path string
+	}{
+		{name: "empty path", path: ""},
+		{name: "bare field name", path: "items"},
+		{name: "dollar without separator", path: "$items"},
+		{name: "trailing dot after root", path: "$."},
+		{name: "unclosed bracket", path: "$["},
+		{name: "empty array index", path: "$[]"},
+		{name: "wildcard array index", path: "$[*]"},
+		{name: "trailing dot after index", path: "$[0]."},
+		{name: "missing dot after index", path: "$[0]roles"},
+	}
+
+	for _, tc := range invalidCases {
+		t.Run("rejects "+tc.name+" on JSON and YAML", func(t *testing.T) {
+			t.Parallel()
+
+			// given: expected JSON and YAML files and a malformed IgnoreArrayOrderAt path
+			dir := t.TempDir()
+			jsonPath := filepath.Join(dir, "expected.json")
+			yamlPath := filepath.Join(dir, "expected.yaml")
+
+			writeTestFile(t, jsonPath, `{"items":[1,2]}`)
+			writeTestFile(t, yamlPath, "items:\n  - 1\n  - 2\n")
+
+			mtJSON := &mockT{}
+			mtYAML := &mockT{}
+
+			// when: asserting JSON and YAML with the malformed IgnoreArrayOrderAt path
+			testastic.AssertJSON(mtJSON, jsonPath, `{"items":[2,1]}`, testastic.IgnoreArrayOrderAt(tc.path))
+			testastic.AssertYAML(mtYAML, yamlPath, "items:\n  - 2\n  - 1\n", testastic.IgnoreArrayOrderAt(tc.path))
+
+			// then: both fail fatally and name the assertion and invalid path
+			wantPath := fmt.Sprintf("IgnoreArrayOrderAt(%q)", tc.path)
+			if !mtJSON.fatal || !strings.Contains(mtJSON.message, "AssertJSON") || !strings.Contains(mtJSON.message, wantPath) {
+				t.Errorf("JSON: expected fatal message naming AssertJSON and %s, got fatal=%v:\n%s",
+					wantPath, mtJSON.fatal, mtJSON.message)
+			}
+
+			if !mtYAML.fatal || !strings.Contains(mtYAML.message, "AssertYAML") || !strings.Contains(mtYAML.message, wantPath) {
+				t.Errorf("YAML: expected fatal message naming AssertYAML and %s, got fatal=%v:\n%s",
+					wantPath, mtYAML.fatal, mtYAML.message)
+			}
+		})
+	}
+
+	t.Run("rejects malformed path mixed with valid paths", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an expected JSON file and IgnoreArrayOrderAt with one valid and one bare path
+		path := filepath.Join(t.TempDir(), "expected.json")
+		writeTestFile(t, path, `{"items":[1,2],"tags":["a","b"]}`)
+
+		mt := &mockT{}
+
+		// when: asserting JSON with mixed valid and invalid IgnoreArrayOrderAt paths
+		testastic.AssertJSON(mt, path, `{"items":[2,1],"tags":["b","a"]}`,
+			testastic.IgnoreArrayOrderAt("$.items", "tags"),
+		)
+
+		// then: validation fails fatally and identifies the invalid path
+		if !mt.fatal {
+			t.Error("expected mixed valid and invalid IgnoreArrayOrderAt paths to fail fatally")
+		}
+
+		if !strings.Contains(mt.message, `IgnoreArrayOrderAt("tags")`) {
+			t.Errorf("expected invalid path in message, got:\n%s", mt.message)
+		}
+	})
+
+	t.Run("accepts valid dollar-rooted paths on JSON and YAML", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected JSON and YAML documents with root, nested, and indexed arrays
+		dir := t.TempDir()
+		rootJSON := filepath.Join(dir, "root.json")
+		nestedJSON := filepath.Join(dir, "nested.json")
+		indexedJSON := filepath.Join(dir, "indexed.json")
+		matrixJSON := filepath.Join(dir, "matrix.json")
+		rootYAML := filepath.Join(dir, "root.yaml")
+		indexedYAML := filepath.Join(dir, "indexed.yaml")
+		matrixYAML := filepath.Join(dir, "matrix.yaml")
+
+		writeTestFile(t, rootJSON, `[1,2,3]`)
+		writeTestFile(t, nestedJSON, `{"items":[1,2],"users":[{"roles":["admin","user"]}]}`)
+		writeTestFile(t, indexedJSON, `[{"roles":["a","b"]},{"roles":["c","d"]}]`)
+		writeTestFile(t, matrixJSON, `[[1,2],[3,4]]`)
+		writeTestFile(t, rootYAML, "- 1\n- 2\n- 3\n")
+		writeTestFile(t, indexedYAML, "- roles:\n    - a\n    - b\n")
+		writeTestFile(t, matrixYAML, "- [1, 2]\n- [3, 4]\n")
+
+		// when: asserting with valid $-rooted IgnoreArrayOrderAt paths
+		// then: all assertions pass
+		testastic.AssertJSON(t, rootJSON, `[3,1,2]`, testastic.IgnoreArrayOrderAt("$"))
+		testastic.AssertJSON(t, nestedJSON, `{"items":[2,1],"users":[{"roles":["user","admin"]}]}`,
+			testastic.IgnoreArrayOrderAt("$.items", "$.users[0].roles"),
+		)
+		testastic.AssertJSON(t, indexedJSON, `[{"roles":["b","a"]},{"roles":["c","d"]}]`,
+			testastic.IgnoreArrayOrderAt("$[0].roles"),
+		)
+		testastic.AssertJSON(t, matrixJSON, `[[2,1],[3,4]]`, testastic.IgnoreArrayOrderAt("$[0]"))
+		testastic.AssertYAML(t, rootYAML, "- 3\n- 1\n- 2\n", testastic.IgnoreArrayOrderAt("$"))
+		testastic.AssertYAML(t, indexedYAML, "- roles:\n    - b\n    - a\n",
+			testastic.IgnoreArrayOrderAt("$[0].roles"),
+		)
+		testastic.AssertYAML(t, matrixYAML, "- [2, 1]\n- [3, 4]\n", testastic.IgnoreArrayOrderAt("$[0]"))
+	})
+
+	t.Run("reports unsupported option before path validation on HTML and File assertions", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected HTML and text files
+		dir := t.TempDir()
+		htmlPath := filepath.Join(dir, "a.html")
+		filePath := filepath.Join(dir, "a.txt")
+
+		writeTestFile(t, htmlPath, `<p>ok</p>`)
+		writeTestFile(t, filePath, "ok\n")
+
+		mtHTML := &mockT{}
+		mtFile := &mockT{}
+
+		// when: passing a malformed IgnoreArrayOrderAt option to HTML and File assertions
+		testastic.AssertHTML(mtHTML, htmlPath, `<p>ok</p>`, testastic.IgnoreArrayOrderAt("items"))
+		testastic.AssertFile(mtFile, filePath, "ok\n", testastic.IgnoreArrayOrderAt("items"))
+
+		// then: both fail fatally reporting unsupported option rather than invalid path
+		for _, mt := range []*mockT{mtHTML, mtFile} {
+			if !mt.fatal {
+				t.Error("expected IgnoreArrayOrderAt on non-JSON/YAML assertion to fail fatally")
+			}
+
+			if !strings.Contains(mt.message, "unsupported options") || !strings.Contains(mt.message, "IgnoreArrayOrderAt") {
+				t.Errorf("expected unsupported options error, got:\n%s", mt.message)
+			}
+		}
+	})
+}
+
+func TestHTMLSiblingIndexMatching(t *testing.T) {
+	t.Parallel()
+
+	t.Run("IgnoreAttributeAt matches all siblings when unindexed and one sibling when indexed", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected HTML with two sibling divs having class attributes
+		path := filepath.Join(t.TempDir(), "divs.html")
+		writeTestFile(t, path, `<div class="a">first</div><div class="b">second</div>`)
+
+		// when: ignoring div@class without an index while both sibling classes change
+		// then: the unindexed path matches both div and div[1]
+		testastic.AssertHTML(t, path, `<div class="x">first</div><div class="y">second</div>`,
+			testastic.IgnoreAttributeAt("html > body > div@class"),
+		)
+
+		// when: ignoring only div[1]@class while only the second sibling changes
+		// then: the indexed path ignores the second sibling
+		testastic.AssertHTML(t, path, `<div class="a">first</div><div class="y">second</div>`,
+			testastic.IgnoreAttributeAt("html > body > div[1]@class"),
+		)
+
+		// when: ignoring only div[1]@class while the first sibling changes
+		mt := &mockT{}
+		testastic.AssertHTML(mt, path, `<div class="x">first</div><div class="b">second</div>`,
+			testastic.IgnoreAttributeAt("html > body > div[1]@class"),
+		)
+
+		// then: the first sibling difference still fails
+		if !mt.failed {
+			t.Error("expected first sibling class change to fail when only div[1]@class is ignored")
+		}
+	})
+
+	t.Run("IgnoreChildOrderAt matches all siblings when unindexed and one sibling when indexed", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected HTML with two sibling ul lists
+		path := filepath.Join(t.TempDir(), "lists.html")
+		writeTestFile(t, path, `<ul><li>a</li><li>b</li></ul><ul><li>1</li><li>2</li></ul>`)
+
+		// when: ignoring child order with unindexed ul while both lists are reordered
+		// then: the unindexed path matches both ul and ul[1]
+		testastic.AssertHTML(t, path, `<ul><li>b</li><li>a</li></ul><ul><li>2</li><li>1</li></ul>`,
+			testastic.IgnoreChildOrderAt("html > body > ul"),
+		)
+
+		// when: ignoring child order on ul[1] while only the second list is reordered
+		// then: the indexed path ignores order in the second list
+		testastic.AssertHTML(t, path, `<ul><li>a</li><li>b</li></ul><ul><li>2</li><li>1</li></ul>`,
+			testastic.IgnoreChildOrderAt("html > body > ul[1]"),
+		)
+
+		// when: ignoring child order on ul[1] while the first list is reordered
+		mt := &mockT{}
+		testastic.AssertHTML(mt, path, `<ul><li>b</li><li>a</li></ul><ul><li>1</li><li>2</li></ul>`,
+			testastic.IgnoreChildOrderAt("html > body > ul[1]"),
+		)
+
+		// then: the first list reordering still fails
+		if !mt.failed {
+			t.Error("expected first sibling ul reordering to fail when only ul[1] is ignored")
+		}
+	})
+
+	t.Run("IgnoreElementAt matches exact sibling path only", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected HTML with two sibling divs
+		path := filepath.Join(t.TempDir(), "elements.html")
+		writeTestFile(t, path, `<div>first</div><div>second</div>`)
+
+		// when: ignoring unindexed html > body > div while the first sibling changes
+		// then: the first sibling is ignored
+		testastic.AssertHTML(t, path, `<div>changed</div><div>second</div>`,
+			testastic.IgnoreElementAt("html > body > div"),
+		)
+
+		// when: ignoring unindexed html > body > div while the second sibling changes
+		mtSecond := &mockT{}
+		testastic.AssertHTML(mtSecond, path, `<div>first</div><div>changed</div>`,
+			testastic.IgnoreElementAt("html > body > div"),
+		)
+
+		// then: the second sibling is not ignored by the unindexed path
+		if !mtSecond.failed {
+			t.Error("expected second sibling change to fail when only unindexed div is ignored")
+		}
+
+		// when: ignoring indexed html > body > div[1] while the second sibling changes
+		// then: the second sibling is ignored
+		testastic.AssertHTML(t, path, `<div>first</div><div>changed</div>`,
+			testastic.IgnoreElementAt("html > body > div[1]"),
+		)
+
+		// when: ignoring indexed html > body > div[1] while the first sibling changes
+		mtFirst := &mockT{}
+		testastic.AssertHTML(mtFirst, path, `<div>changed</div><div>second</div>`,
+			testastic.IgnoreElementAt("html > body > div[1]"),
+		)
+
+		// then: the first sibling is not ignored by the indexed path
+		if !mtFirst.failed {
+			t.Error("expected first sibling change to fail when only div[1] is ignored")
 		}
 	})
 }

@@ -98,13 +98,17 @@ type config struct {
 	DiffContextLines  int
 	DiffContextErrors []error
 
+	PathErrors []error
+
 	// applied tracks which options were set for validation.
 	applied []optionMeta
 }
 
 var (
-	errInvalidDelimiters   = errors.New("delimiters must not be empty")
-	errNegativeDiffContext = errors.New("diff context lines must not be negative")
+	errInvalidDelimiters    = errors.New("delimiters must not be empty")
+	errNegativeDiffContext  = errors.New("diff context lines must not be negative")
+	errInvalidArrayPath     = errors.New(`array order path must start with "$", "$.", or "$[<index>]"`)
+	errInvalidAttributePath = errors.New(`attribute path must use non-empty "path@attribute" format`)
 )
 
 const (
@@ -264,15 +268,30 @@ func IgnoreArrayOrder() DocumentOption {
 // IgnoreArrayOrderAt makes array comparison order-insensitive at the specified paths.
 // Unlike [IgnoreArrayOrder], this only affects arrays at the given paths.
 //
-// Path format uses JSONPath-like syntax:
+// Path format uses JSONPath-like syntax rooted at $:
 //
+//	IgnoreArrayOrderAt("$")                            // root-level array
 //	IgnoreArrayOrderAt("$.items")                      // root-level items array
 //	IgnoreArrayOrderAt("$.items", "$.users[0].roles")  // multiple paths
 //
 // The option also applies to nested arrays within each specified path.
+// Passing an empty string or a path that is not $-rooted (such as a bare field
+// name like "items") fails the assertion fatally.
 func IgnoreArrayOrderAt(paths ...string) DocumentOption {
 	return documentOptionFunc(func(c *config) {
-		c.IgnoreArrayOrderPaths = append(c.IgnoreArrayOrderPaths, paths...)
+		for _, path := range paths {
+			if !isValidArrayOrderPath(path) {
+				c.PathErrors = append(
+					c.PathErrors,
+					fmt.Errorf("IgnoreArrayOrderAt(%q): %w", path, errInvalidArrayPath),
+				)
+
+				continue
+			}
+
+			c.IgnoreArrayOrderPaths = append(c.IgnoreArrayOrderPaths, path)
+		}
+
 		c.applied = append(c.applied, optionMeta{
 			name:        "IgnoreArrayOrderAt",
 			supportedBy: []assertType{assertJSON, assertYAML},
@@ -334,7 +353,15 @@ func IgnoreChildOrder() DocumentOption {
 	})
 }
 
-// IgnoreChildOrderAt makes child element comparison order-insensitive at the specified HTML paths.
+// IgnoreChildOrderAt makes child element comparison order-insensitive at the
+// specified HTML paths and their descendants.
+//
+// Paths use " > " separators, where the first sibling of a tag has no index
+// suffix and subsequent siblings use zero-based indices ([1], [2], and so on).
+// A fully unindexed path (no [n] suffix on any segment, for example
+// "html > body > div > ul") matches across all sibling elements of each tag.
+// A path containing any [n] suffix (for example "html > body > div[1] > ul")
+// matches exact paths only.
 func IgnoreChildOrderAt(paths ...string) DocumentOption {
 	return documentOptionFunc(func(c *config) {
 		c.IgnoreArrayOrderPaths = append(c.IgnoreArrayOrderPaths, paths...)
@@ -358,9 +385,13 @@ func IgnoreElements(tags ...string) DocumentOption {
 }
 
 // IgnoreElementAt excludes HTML elements at the specified paths from comparison.
-// Paths use " > " separators. The first sibling of a tag has no index suffix,
-// and subsequent siblings use zero-based indices, e.g.,
-// "html > body > div > span" (first span) or "html > body > div[1]" (second div).
+//
+// Paths use " > " separators and match exact paths only. The first sibling of a
+// tag has no index suffix, and subsequent siblings use zero-based indices ([1],
+// [2], and so on). For example, "html > body > div > span" matches only the
+// first span under the first div, while "html > body > div[1]" matches only
+// the second div. Unlike [IgnoreChildOrderAt] and [IgnoreAttributeAt],
+// unindexed paths do not match later siblings.
 func IgnoreElementAt(paths ...string) DocumentOption {
 	return documentOptionFunc(func(c *config) {
 		c.IgnoredElementPaths = append(c.IgnoredElementPaths, paths...)
@@ -383,10 +414,31 @@ func IgnoreAttributes(attrs ...string) DocumentOption {
 }
 
 // IgnoreAttributeAt excludes specific attributes at given HTML paths.
-// Each entry uses "path@attribute" format, e.g., "html > body > div@class".
+// Each entry uses "path@attribute" format, for example
+// "html > body > div@class" or "html > body > div[1]@id".
+//
+// Paths use " > " separators, where the first sibling of a tag has no index
+// suffix and subsequent siblings use zero-based indices ([1], [2], and so on).
+// A fully unindexed path (no [n] suffix on any segment, for example
+// "html > body > div@class") matches across all sibling elements of each tag.
+// A path containing any [n] suffix (for example "html > body > div[1]@id")
+// matches exact paths only. Passing a malformed entry (missing "@", empty path
+// before "@", or empty attribute name after "@") fails the assertion fatally.
 func IgnoreAttributeAt(pathAttrs ...string) DocumentOption {
 	return documentOptionFunc(func(c *config) {
-		c.IgnoredAttributePaths = append(c.IgnoredAttributePaths, pathAttrs...)
+		for _, entry := range pathAttrs {
+			if !isValidAttributePath(entry) {
+				c.PathErrors = append(
+					c.PathErrors,
+					fmt.Errorf("IgnoreAttributeAt(%q): %w", entry, errInvalidAttributePath),
+				)
+
+				continue
+			}
+
+			c.IgnoredAttributePaths = append(c.IgnoredAttributePaths, entry)
+		}
+
 		c.applied = append(c.applied, optionMeta{
 			name:        "IgnoreAttributeAt",
 			supportedBy: []assertType{assertHTML},
@@ -429,6 +481,12 @@ func validateDocumentConfig(tb testing.TB, assertName string, target assertType,
 
 	if unsupported := cfg.validateOptions(target); len(unsupported) > 0 {
 		tb.Fatalf("testastic: unsupported options for %s: %s", assertName, strings.Join(unsupported, ", "))
+
+		return false
+	}
+
+	if len(cfg.PathErrors) > 0 {
+		tb.Fatalf("testastic: invalid path option for %s: %v", assertName, errors.Join(cfg.PathErrors...))
 
 		return false
 	}
@@ -586,6 +644,51 @@ func stripHTMLPathIndices(path string) string {
 	}
 
 	return strings.Join(parts, " > ")
+}
+
+func isValidArrayOrderPath(path string) bool {
+	rest, ok := strings.CutPrefix(path, "$")
+	if !ok {
+		return false
+	}
+
+	for strings.HasPrefix(rest, "[") {
+		index, after, found := strings.Cut(rest[1:], "]")
+		if !found || !isDigits(index) {
+			return false
+		}
+
+		rest = after
+	}
+
+	if rest == "" {
+		return true
+	}
+
+	return strings.HasPrefix(rest, ".") && len(rest) > 1
+}
+
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+
+	return true
+}
+
+func isValidAttributePath(entry string) bool {
+	elemPath, attrName, found := strings.Cut(entry, "@")
+	if !found {
+		return false
+	}
+
+	return strings.TrimSpace(elemPath) != "" && strings.TrimSpace(attrName) != ""
 }
 
 // shouldUpdate checks if expected files should be updated.

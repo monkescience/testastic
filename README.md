@@ -159,6 +159,9 @@ AssertJSON(t, expected, actual, WithMessagef("user %d response", userID))
 AssertJSON(t, expected, actual, Update())
 ```
 
+`IgnoreArrayOrderAt` requires `$`-rooted paths (such as `"$"`, `"$.items"`, or
+`"$.users[0].roles"`), and fails fatally on empty strings or bare field names.
+
 ### HTML-Specific Options
 
 ```go
@@ -171,6 +174,21 @@ AssertHTML(t, expected, actual, IgnoreElementAt("html > body > div[1]"))
 AssertHTML(t, expected, actual, IgnoreAttributes("class", "style"))
 AssertHTML(t, expected, actual, IgnoreAttributeAt("html > body > div@id"))
 ```
+
+HTML path options use `" > "` separators. The first sibling of a tag has no
+index suffix, and later siblings use zero-based `[1]`, `[2]`, and so on (for
+example, `div` for the first `<div>` and `div[1]` for the second):
+
+- `IgnoreAttributeAt` (`"path@attribute"`) and `IgnoreChildOrderAt` match fully
+  unindexed paths (no `[n]` suffix on any segment) across all sibling elements
+  of each tag, while paths containing any `[n]` suffix (such as
+  `html > body > div[1]@id` or `html > body > div[1] > ul`) match exact paths
+  only.
+- `IgnoreElementAt` always matches exact paths only, so `html > body > div`
+  matches only the first `<div>` and `html > body > div[1]` matches only the
+  second.
+- Malformed `IgnoreAttributeAt` entries (missing `@`, empty path before `@`, or
+  empty attribute name after `@`) fail the assertion fatally.
 
 ## Updating Expected Files
 

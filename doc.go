@@ -85,6 +85,13 @@
 //	    testastic.IgnoreAttributeAt("html > body > div@id"), // exclude attribute at path
 //	)
 //
+// [IgnoreAttributeAt] and [IgnoreChildOrderAt] match fully unindexed paths
+// (no [n] suffix on any segment) across all sibling elements of each tag,
+// while paths containing any [n] suffix (such as div[1]) match exact paths
+// only. [IgnoreElementAt] always matches exact paths only, where the first
+// sibling has no index suffix and later siblings use zero-based [1], [2], and
+// so on.
+//
 // # Updating Expected Files
 //
 // When expected output changes, refresh the golden files with the environment
