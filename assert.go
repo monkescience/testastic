@@ -10,6 +10,12 @@ import (
 	"testing"
 )
 
+type definedText struct {
+	str     string
+	data    []byte
+	isBytes bool
+}
+
 const nilTypeName = "nil"
 
 // fail reports an assertion failure with expected and actual values.
@@ -287,6 +293,43 @@ func Between[T cmp.Ordered](tb testing.TB, value, minVal, maxVal T, opts ...Asse
 	}
 }
 
+func (d definedText) string() string {
+	if d.isBytes {
+		return string(d.data)
+	}
+
+	return d.str
+}
+
+func (d definedText) bytes() []byte {
+	if d.isBytes {
+		return d.data
+	}
+
+	return []byte(d.str)
+}
+
+// definedTextInput extracts the underlying value of a defined string or []byte type.
+func definedTextInput(value any) (definedText, bool) {
+	if value == nil {
+		return definedText{}, false
+	}
+
+	rv := reflect.ValueOf(value)
+
+	//nolint:exhaustive // Only defined string and []byte types are supported.
+	switch rv.Kind() {
+	case reflect.String:
+		return definedText{str: rv.String()}, true
+	case reflect.Slice:
+		if rv.Type().Elem() == reflect.TypeFor[byte]() {
+			return definedText{data: rv.Bytes(), isBytes: true}, true
+		}
+	}
+
+	return definedText{}, false
+}
+
 // stringInputValue converts supported string assertion inputs to a string.
 func stringInputValue(value any) (string, bool) {
 	switch v := value.(type) {
@@ -304,7 +347,12 @@ func stringInputValue(value any) (string, bool) {
 
 		return v.String(), true
 	default:
-		return "", false
+		text, ok := definedTextInput(value)
+		if !ok {
+			return "", false
+		}
+
+		return text.string(), true
 	}
 }
 
@@ -313,7 +361,8 @@ func stringInputValue(value any) (string, bool) {
 func failStrType(tb testing.TB, name string, value any, opts []AssertOption) {
 	tb.Helper()
 	tb.Fatalf(
-		"testastic: assertion failed\n\n  %s\n    error: unsupported type %T (want string, []byte, or fmt.Stringer)%s",
+		"testastic: assertion failed\n\n  %s\n"+
+			"    error: unsupported type %T (want string, []byte, defined string/[]byte, or fmt.Stringer)%s",
 		name, value, formatFailureMessage(opts),
 	)
 }
@@ -327,7 +376,8 @@ func failStr(tb testing.TB, name, label, s, search, status string, opts []Assert
 	)
 }
 
-// Contains asserts that a string, byte slice, or Stringer contains the given substring.
+// Contains asserts that a string, byte slice, defined string or []byte type,
+// or Stringer contains the given substring.
 // Reports a non-fatal error on failure, displaying the string and missing substring.
 func Contains(tb testing.TB, value any, substring string, opts ...AssertOption) {
 	tb.Helper()
@@ -344,7 +394,8 @@ func Contains(tb testing.TB, value any, substring string, opts ...AssertOption) 
 	}
 }
 
-// NotContains asserts that a string, byte slice, or Stringer does not contain the given substring.
+// NotContains asserts that a string, byte slice, defined string or []byte type,
+// or Stringer does not contain the given substring.
 func NotContains(tb testing.TB, value any, substring string, opts ...AssertOption) {
 	tb.Helper()
 
@@ -360,7 +411,8 @@ func NotContains(tb testing.TB, value any, substring string, opts ...AssertOptio
 	}
 }
 
-// HasPrefix asserts that a string, byte slice, or Stringer starts with the given prefix.
+// HasPrefix asserts that a string, byte slice, defined string or []byte type,
+// or Stringer starts with the given prefix.
 func HasPrefix(tb testing.TB, value any, prefix string, opts ...AssertOption) {
 	tb.Helper()
 
@@ -376,7 +428,8 @@ func HasPrefix(tb testing.TB, value any, prefix string, opts ...AssertOption) {
 	}
 }
 
-// NotHasPrefix asserts that a string, byte slice, or Stringer does not start with the given prefix.
+// NotHasPrefix asserts that a string, byte slice, defined string or []byte type,
+// or Stringer does not start with the given prefix.
 func NotHasPrefix(tb testing.TB, value any, prefix string, opts ...AssertOption) {
 	tb.Helper()
 
@@ -392,7 +445,8 @@ func NotHasPrefix(tb testing.TB, value any, prefix string, opts ...AssertOption)
 	}
 }
 
-// HasSuffix asserts that a string, byte slice, or Stringer ends with the given suffix.
+// HasSuffix asserts that a string, byte slice, defined string or []byte type,
+// or Stringer ends with the given suffix.
 func HasSuffix(tb testing.TB, value any, suffix string, opts ...AssertOption) {
 	tb.Helper()
 
@@ -408,7 +462,8 @@ func HasSuffix(tb testing.TB, value any, suffix string, opts ...AssertOption) {
 	}
 }
 
-// NotHasSuffix asserts that a string, byte slice, or Stringer does not end with the given suffix.
+// NotHasSuffix asserts that a string, byte slice, defined string or []byte type,
+// or Stringer does not end with the given suffix.
 func NotHasSuffix(tb testing.TB, value any, suffix string, opts ...AssertOption) {
 	tb.Helper()
 
@@ -424,7 +479,8 @@ func NotHasSuffix(tb testing.TB, value any, suffix string, opts ...AssertOption)
 	}
 }
 
-// Matches asserts that a string, byte slice, or Stringer matches the given regular expression pattern.
+// Matches asserts that a string, byte slice, defined string or []byte type,
+// or Stringer matches the given regular expression pattern.
 func Matches(tb testing.TB, value any, pattern string, opts ...AssertOption) {
 	tb.Helper()
 

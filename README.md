@@ -56,7 +56,7 @@ testastic.AssertFile(t, "testdata/output.expected.txt", actualString)
 Input types by assertion:
 
 - `AssertJSON` and `AssertYAML` accept `string`, `[]byte`, `io.Reader`, or any struct (auto-marshaled).
-- `AssertHTML` and `AssertFile` accept `string`, `[]byte`, `io.Reader`, or `fmt.Stringer`.
+- `AssertHTML` and `AssertFile` accept `string`, `[]byte`, defined `string` or `[]byte` types, `io.Reader`, or `fmt.Stringer`.
 
 ## Matchers
 
@@ -248,7 +248,7 @@ testastic.NotHasSuffix(t, s, suffix)
 testastic.Matches(t, s, `^\d+$`)
 ```
 
-`Contains`, `NotContains`, `HasPrefix`, `NotHasPrefix`, `HasSuffix`, `NotHasSuffix`, and `Matches` accept `string`, `[]byte`, or `fmt.Stringer` inputs.
+`Contains`, `NotContains`, `HasPrefix`, `NotHasPrefix`, `HasSuffix`, `NotHasSuffix`, and `Matches` accept `string`, `[]byte`, defined `string` or `[]byte` types, or `fmt.Stringer` inputs.
 
 ### Collections
 

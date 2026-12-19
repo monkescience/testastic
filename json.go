@@ -154,7 +154,8 @@ func bytesFromCommonInput(v any) ([]byte, bool, error) {
 	}
 }
 
-// bytesFromTextInput handles text input types ([]byte, string, io.Reader, fmt.Stringer).
+// bytesFromTextInput handles text input types ([]byte, string, io.Reader,
+// fmt.Stringer, and defined string or []byte types).
 func bytesFromTextInput(v any) ([]byte, bool, error) {
 	if data, handled, err := bytesFromCommonInput(v); handled {
 		return data, true, err
@@ -166,6 +167,10 @@ func bytesFromTextInput(v any) ([]byte, bool, error) {
 		}
 
 		return []byte(stringer.String()), true, nil
+	}
+
+	if text, ok := definedTextInput(v); ok {
+		return text.bytes(), true, nil
 	}
 
 	return nil, false, nil

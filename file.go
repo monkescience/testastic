@@ -10,12 +10,14 @@ import (
 )
 
 // errUnsupportedFileType is returned when an unsupported type is passed to AssertFile.
-var errUnsupportedFileType = errors.New("unsupported type, expected string, []byte, io.Reader, or fmt.Stringer")
+var errUnsupportedFileType = errors.New(
+	"unsupported type, expected string, []byte, defined string/[]byte, io.Reader, or fmt.Stringer",
+)
 
 // AssertFile compares actual content against an expected file with template matcher support.
 // Supports {{anyString}}, {{regex `pattern`}}, and other matchers inline within text.
 //
-// Supported actual types: string, []byte, io.Reader, or fmt.Stringer.
+// Supported actual types: string, []byte, defined string or []byte types, io.Reader, or fmt.Stringer.
 func AssertFile(tb testing.TB, expectedFile string, actual any, opts ...DocumentOption) {
 	tb.Helper()
 

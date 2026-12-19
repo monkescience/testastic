@@ -9,10 +9,13 @@ import (
 )
 
 // errUnsupportedHTMLType is returned when an unsupported type is passed to AssertHTML.
-var errUnsupportedHTMLType = errors.New("unsupported type for HTML comparison")
+var errUnsupportedHTMLType = errors.New(
+	"unsupported type for HTML comparison, expected string, []byte, defined string/[]byte, io.Reader, or fmt.Stringer",
+)
 
 // AssertHTML compares actual HTML against an expected HTML file.
-// The actual value can be []byte, string, io.Reader, or any type implementing fmt.Stringer.
+// The actual value can be []byte, string, defined string or []byte types, io.Reader,
+// or any type implementing fmt.Stringer.
 //
 // Example:
 //

@@ -15,7 +15,7 @@
 //
 // Input types by assertion:
 //   - AssertJSON and AssertYAML: string, []byte, io.Reader, or any struct (auto-marshaled)
-//   - AssertHTML and AssertFile: string, []byte, io.Reader, or fmt.Stringer
+//   - AssertHTML and AssertFile: string, []byte, defined string or []byte types, io.Reader, or fmt.Stringer
 //
 // AssertYAML compares YAML streams document by document, including empty
 // documents. Document order is significant, and option paths are resolved
@@ -159,7 +159,7 @@
 //	testastic.Matches(t, s, `^\d+$`)
 //
 // Contains, NotContains, HasPrefix, NotHasPrefix, HasSuffix, NotHasSuffix,
-// and Matches accept string, []byte, or fmt.Stringer inputs.
+// and Matches accept string, []byte, defined string or []byte types, or fmt.Stringer inputs.
 //
 // # Collection Assertions
 //
