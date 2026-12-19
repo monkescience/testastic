@@ -49,9 +49,10 @@ var matcherNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
 //   - [AssertYAML]: string, bool, nil, int64/uint64/float64, map[string]any, or []any
 //   - [AssertHTML] and [AssertFile]: string
 //
-// String is displayed in failure diffs and diagnostics. Golden-file updates
-// preserve the original template expression from the expected file rather than
-// calling String.
+// String is displayed in failure diffs and diagnostics. When a matcher still
+// matches during golden-file updates (or is {{ignore}}), the original template
+// expression from the expected file is preserved rather than calling String.
+// Failing matchers are replaced with the actual value.
 type Matcher interface {
 	// Match returns true if the actual value matches the expected pattern.
 	Match(actual any) bool

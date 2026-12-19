@@ -581,10 +581,10 @@ func TestAssertJSON_PartialUnorderedArrayDiffUsesMatchedElements(t *testing.T) {
 	}
 }
 
-func TestAssertJSON_UpdatePreservesRootMatcher(t *testing.T) {
+func TestAssertJSON_UpdateReplacesFailingRootMatcher(t *testing.T) {
 	t.Parallel()
 
-	// given: an expected file whose entire body is a matcher
+	// given: an expected file whose entire body is a string matcher
 	expectedFile := filepath.Join(t.TempDir(), "root.json")
 
 	err := os.WriteFile(expectedFile, []byte(`"{{anyString}}"`), 0o644)
@@ -594,18 +594,21 @@ func TestAssertJSON_UpdatePreservesRootMatcher(t *testing.T) {
 
 	mt := &mockT{}
 
-	// when: updating with an actual the matcher rejects (so a rewrite happens)
+	// when: updating with an actual value the root matcher rejects
 	testastic.AssertJSON(mt, expectedFile, "42", testastic.Update())
 
-	content, err := os.ReadFile(expectedFile)
-	if err != nil {
-		t.Fatalf("read updated file: %v", err)
-	}
+	// then: the failing root matcher is replaced with the actual value and passes immediately
+	testastic.RequireFalse(t, mt.failed, testastic.WithMessagef("update should succeed: %s", mt.message))
 
-	// then: the root matcher is preserved rather than overwritten with the value
-	if !strings.Contains(string(content), "{{anyString}}") {
-		t.Errorf("expected root matcher to be preserved on update, got: %s", content)
-	}
+	content, err := os.ReadFile(expectedFile)
+	testastic.RequireNoError(t, err)
+	testastic.Equal(t, "42\n", string(content))
+
+	verify := &mockT{}
+	testastic.AssertJSON(verify, expectedFile, "42")
+	testastic.False(t, verify.failed,
+		testastic.WithMessagef("updated JSON should pass immediately: %s", verify.message),
+	)
 }
 
 func TestAssertJSONUnorderedNumericRepresentations(t *testing.T) {

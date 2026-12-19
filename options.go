@@ -284,6 +284,11 @@ func IgnoreArrayOrderAt(paths ...string) DocumentOption {
 // This is equivalent to setting TESTASTIC_UPDATE=true (or passing -update when
 // your test package registers that flag).
 //
+// Across AssertJSON, AssertYAML, AssertHTML, and AssertFile, update mode
+// preserves existing template expressions for passing matchers and {{ignore}},
+// and replaces failing matchers (including root-level matchers) with the actual
+// value so the next normal test run passes.
+//
 // Use this option when you need to programmatically update expected files:
 //
 //	if shouldUpdateGoldenFiles {

@@ -92,6 +92,14 @@
 //
 //	testastic.AssertJSON(t, expected, actual, testastic.Update())
 //
+// Golden-file updates follow one contract across [AssertJSON], [AssertYAML],
+// [AssertHTML], and [AssertFile]:
+//   - Passing matchers (whole-value or embedded, including custom matchers and
+//     custom delimiters) keep their original template expressions.
+//   - {{ignore}} fields, nodes, and lines are always preserved.
+//   - Failing matchers (including root-level matchers) are replaced with the
+//     actual value so the updated file passes on the next test run.
+//
 // Diff rendering follows terminal environment conventions. NO_COLOR disables
 // ANSI colors, FORCE_COLOR enables them, CI disables them by default, and
 // TERM=dumb disables them. NO_COLOR takes precedence.

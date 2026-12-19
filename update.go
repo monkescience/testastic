@@ -15,7 +15,8 @@ const (
 )
 
 // updateExpectedFile updates the expected file with the actual value.
-// It preserves template matchers from the original file, honoring array-order
+// It preserves matching and ignore template expressions from the original file,
+// replaces failing matchers with the actual value, and honors array-order
 // options when configured.
 func updateExpectedFile(path string, actual []byte, expected *expectedJSON, cfg *config) error {
 	var actualData any
@@ -75,11 +76,16 @@ func marshalJSONPretty(v any) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// restoreTreeMatchers walks actual data and restores matcher expressions from
-// the expected tree for both JSON and YAML golden-file updates.
+// restoreTreeMatchers walks actual data and restores matching or ignore
+// template expressions from the expected tree for both JSON and YAML
+// golden-file updates, replacing failing matchers with the actual value.
 func restoreTreeMatchers(expected, actual any, path string, cfg *config) any {
 	if matcher, ok := expected.(Matcher); ok {
-		return templateOriginal(matcher)
+		if isIgnore(matcher) || matcher.Match(actual) {
+			return templateOriginal(matcher)
+		}
+
+		return actual
 	}
 
 	switch actualValue := actual.(type) {

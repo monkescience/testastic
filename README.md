@@ -126,7 +126,7 @@ The runtime type passed to `Matcher.Match(actual any)` depends on the format:
 - `AssertYAML`: `string`, `bool`, `nil`, `int64`/`uint64`/`float64`, `map[string]any`, or `[]any`
 - `AssertHTML` and `AssertFile`: `string`
 
-`Matcher.String()` is used for failure diffs and diagnostics, while `Update()` preserves the original template expression from the expected file.
+`Matcher.String()` is used for failure diffs and diagnostics. During `Update()`, passing matchers and `{{ignore}}` preserve the original template expression from the expected file, while failing matchers are replaced with the actual value.
 
 ## Options
 
@@ -179,6 +179,12 @@ TESTASTIC_UPDATE=true go test
 ```
 
 `go test -update` is also honored if your test package registers the flag (`var _ = flag.Bool("update", false, "update golden files")`).
+
+All four document assertions (`AssertJSON`, `AssertYAML`, `AssertHTML`, and `AssertFile`) follow the same update contract:
+
+- **Passing matchers** (whole-value or embedded, including custom matchers and custom delimiters) keep their original template expressions.
+- **`{{ignore}}`** fields, nodes, and lines are always preserved.
+- **Failing matchers** (including root-level matchers) are replaced with the actual value so the next normal `go test` passes immediately.
 
 Testastic also follows standard terminal environment conventions when rendering
 diffs. `NO_COLOR` disables ANSI colors, `FORCE_COLOR` enables them, `CI`
