@@ -1409,6 +1409,254 @@ func TestWaitForReady_PropagatesCheckPanic(t *testing.T) {
 	}
 }
 
+func runLateReadyCheckPanicHelper(
+	args []string, readyTimeout time.Duration, coverDir, panicValue string,
+) {
+	mt := newProcessMockT()
+
+	started := make(chan struct{})
+	allowPanic := make(chan struct{})
+
+	var once sync.Once
+
+	runExpectingFatal(func() {
+		testCLI.Start(mt,
+			testastic.ReadyCheckFunc(func(ctx context.Context) bool {
+				once.Do(func() { close(started) })
+				<-ctx.Done()
+				<-allowPanic
+				panic(panicValue)
+			}),
+			testastic.WithArgs(args...),
+			testastic.WithCoverDir(coverDir),
+			testastic.WithReadyTimeout(readyTimeout),
+			testastic.WithShutdownTimeout(100*time.Millisecond),
+		)
+	})
+
+	<-started
+	mt.cleanup()
+	close(allowPanic)
+	time.Sleep(500 * time.Millisecond)
+}
+
+func TestWaitForReady_PreservesLateCheckPanic(t *testing.T) {
+	t.Parallel()
+
+	const (
+		helperEnv   = "TESTASTIC_READY_CHECK_LATE_PANIC"
+		coverDirEnv = "TESTASTIC_READY_CHECK_COVER_DIR"
+	)
+
+	cases := []struct {
+		name         string
+		subtestRegex string
+		panicValue   string
+		args         []string
+		readyTimeout time.Duration
+	}{
+		{
+			name:         "after readiness timeout",
+			subtestRegex: "after_readiness_timeout",
+			panicValue:   "late timeout ready check panic",
+			args:         []string{"sleep", "5s"},
+			readyTimeout: 20 * time.Millisecond,
+		},
+		{
+			name:         "after process exit",
+			subtestRegex: "after_process_exit",
+			panicValue:   "late exit ready check panic",
+			args:         []string{"sleep", "150ms"},
+			readyTimeout: 5 * time.Second,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if os.Getenv(helperEnv) == tc.subtestRegex {
+				runLateReadyCheckPanicHelper(tc.args, tc.readyTimeout, os.Getenv(coverDirEnv), tc.panicValue)
+
+				return
+			}
+
+			// given: a subprocess test whose ReadyChecker panics after waitForReady stops waiting
+			cmd := exec.CommandContext(
+				t.Context(),
+				os.Args[0],
+				"-test.run=^TestWaitForReady_PreservesLateCheckPanic$/^"+tc.subtestRegex+"$",
+			)
+			cmd.Env = append(
+				os.Environ(),
+				helperEnv+"="+tc.subtestRegex,
+				coverDirEnv+"="+t.TempDir(),
+				testCLIPathEnv+"="+testCLI.Path(),
+			)
+
+			// when: running the subprocess test
+			output, err := cmd.CombinedOutput()
+
+			// then: the subprocess fails with the late panic rather than silently discarding it
+			if err == nil {
+				t.Fatalf("late ready check panic was discarded, subprocess output:\n%s", output)
+			}
+
+			if !strings.Contains(string(output), tc.panicValue) {
+				t.Errorf("subprocess output did not contain panic %q:\n%s", tc.panicValue, output)
+			}
+		})
+	}
+}
+
+func TestBinaryStart_OutputLogging(t *testing.T) {
+	t.Parallel()
+
+	t.Run("early exit logs stdout and stderr once after cleanup", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a process that writes unique stdout and stderr markers and exits before readiness
+		const (
+			stdoutMarker = "unique-early-exit-stdout-marker"
+			stderrMarker = "unique-early-exit-stderr-marker"
+		)
+
+		mt := newProcessMockT()
+		defer mt.cleanup()
+
+		neverReady := testastic.ReadyCheckFunc(func(context.Context) bool { return false })
+
+		// when: startup fails on early exit and cleanup runs proc.Stop
+		runExpectingFatal(func() {
+			testCLI.Start(mt,
+				neverReady,
+				testastic.WithArgs("emit", stdoutMarker, stderrMarker),
+				testastic.WithReadyTimeout(5*time.Second),
+			)
+		})
+
+		mt.cleanup()
+
+		// then: startup fails with the early-exit error and each marker is emitted exactly once
+		fatal, msg := mt.result()
+		if !fatal {
+			t.Fatal("expected early exit to fail fatally")
+		}
+
+		if !strings.Contains(msg, "process exited before becoming ready") {
+			t.Errorf("unexpected error message: %s", msg)
+		}
+
+		combined := msg + "\n" + mt.loggedOutput()
+		if got := strings.Count(combined, stdoutMarker); got != 1 {
+			t.Errorf("got %d stdout marker occurrences, want 1\ncombined output:\n%s", got, combined)
+		}
+
+		if got := strings.Count(combined, stderrMarker); got != 1 {
+			t.Errorf("got %d stderr marker occurrences, want 1\ncombined output:\n%s", got, combined)
+		}
+
+		if got := mt.loggedOutput(); got != "" {
+			t.Errorf("expected no cleanup logs after early-exit failure, got:\n%s", got)
+		}
+	})
+
+	t.Run("readiness timeout logs stdout and stderr once after cleanup", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a process that writes unique stdout and stderr markers and never becomes ready
+		const (
+			stdoutMarker = "unique-timeout-stdout-marker"
+			stderrMarker = "unique-timeout-stderr-marker"
+		)
+
+		mt := newProcessMockT()
+		defer mt.cleanup()
+
+		neverReady := testastic.ReadyCheckFunc(func(context.Context) bool { return false })
+
+		// when: startup times out and cleanup runs proc.Stop
+		runExpectingFatal(func() {
+			testCLI.Start(mt,
+				neverReady,
+				testastic.WithArgs("emit", stdoutMarker, stderrMarker, "", "5s"),
+				testastic.WithReadyTimeout(2*time.Second),
+				testastic.WithReadyInterval(10*time.Millisecond),
+				testastic.WithShutdownTimeout(200*time.Millisecond),
+			)
+		})
+
+		mt.cleanup()
+
+		// then: startup fails with the timeout error and each marker is emitted exactly once
+		fatal, msg := mt.result()
+		if !fatal {
+			t.Fatal("expected readiness timeout to fail fatally")
+		}
+
+		if !strings.Contains(msg, "process not ready after") {
+			t.Errorf("unexpected error message: %s", msg)
+		}
+
+		combined := msg + "\n" + mt.loggedOutput()
+		if got := strings.Count(combined, stdoutMarker); got != 1 {
+			t.Errorf("got %d stdout marker occurrences, want 1\ncombined output:\n%s", got, combined)
+		}
+
+		if got := strings.Count(combined, stderrMarker); got != 1 {
+			t.Errorf("got %d stderr marker occurrences, want 1\ncombined output:\n%s", got, combined)
+		}
+
+		if got := mt.loggedOutput(); got != "" {
+			t.Errorf("expected no cleanup logs after readiness timeout, got:\n%s", got)
+		}
+	})
+
+	t.Run("post-startup failure still logs stdout and stderr once during stop", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a process that emits unique stdout and stderr markers and becomes ready
+		const (
+			stdoutMarker = "unique-post-startup-stdout-marker"
+			stderrMarker = "unique-post-startup-stderr-marker"
+		)
+
+		signalFile := filepath.Join(t.TempDir(), "emitted")
+
+		mt := newProcessMockT()
+		defer mt.cleanup()
+
+		waitEmitted := testastic.ReadyCheckFunc(func(context.Context) bool {
+			_, err := os.Stat(signalFile)
+
+			return err == nil
+		})
+
+		proc := testCLI.Start(mt,
+			waitEmitted,
+			testastic.WithArgs("emit", stdoutMarker, stderrMarker, signalFile, "5s"),
+			testastic.WithReadyTimeout(5*time.Second),
+			testastic.WithReadyInterval(10*time.Millisecond),
+			testastic.WithShutdownTimeout(200*time.Millisecond),
+		)
+
+		// when: the test fails after startup and proc.Stop runs (including via cleanup)
+		mt.Errorf("assertion failed in test body")
+		proc.Stop()
+		mt.cleanup()
+
+		// then: captured stdout and stderr markers are each logged once
+		logged := mt.loggedOutput()
+		if got := strings.Count(logged, stdoutMarker); got != 1 {
+			t.Errorf("got %d stdout marker occurrences, want 1\nlogged output:\n%s", got, logged)
+		}
+
+		if got := strings.Count(logged, stderrMarker); got != 1 {
+			t.Errorf("got %d stderr marker occurrences, want 1\nlogged output:\n%s", got, logged)
+		}
+	})
+}
+
 func TestBinaryStart_coverDir(t *testing.T) {
 	t.Parallel()
 

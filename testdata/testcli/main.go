@@ -18,6 +18,32 @@ func main() {
 	switch os.Args[1] {
 	case "stdout":
 		fmt.Fprint(os.Stdout, os.Args[2])
+	case "emit":
+		if len(os.Args) < 4 {
+			fmt.Fprint(os.Stderr, "emit requires stdout and stderr messages")
+			os.Exit(2)
+		}
+
+		fmt.Fprint(os.Stdout, os.Args[2])
+		fmt.Fprint(os.Stderr, os.Args[3])
+
+		if len(os.Args) >= 5 && os.Args[4] != "" {
+			err := os.WriteFile(os.Args[4], []byte("emitted"), 0o600)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "write signal file: %v", err)
+				os.Exit(1)
+			}
+		}
+
+		if len(os.Args) >= 6 {
+			duration, err := time.ParseDuration(os.Args[5])
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "invalid duration: %v", err)
+				os.Exit(2)
+			}
+
+			time.Sleep(duration)
+		}
 	case "fail":
 		exitCode, err := strconv.Atoi(os.Args[2])
 		if err != nil {

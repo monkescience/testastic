@@ -277,16 +277,17 @@ func WithWorkDir(dir string) WorkDirOption {
 // Process represents a running process with coverage instrumentation.
 // It is created by [Binary.Start] and should not be constructed directly.
 type Process struct {
-	tb       testing.TB
-	cmd      *exec.Cmd
-	cancel   context.CancelFunc
-	baseURL  string
-	coverDir string
-	stdout   *capturedOutput
-	stderr   *capturedOutput
-	exited   chan struct{}
-	mu       sync.Mutex
-	stopped  bool
+	tb           testing.TB
+	cmd          *exec.Cmd
+	cancel       context.CancelFunc
+	baseURL      string
+	coverDir     string
+	stdout       *capturedOutput
+	stderr       *capturedOutput
+	exited       chan struct{}
+	mu           sync.Mutex
+	stopped      bool
+	outputLogged bool
 }
 
 func newProcessConfig(opts []ProcessOption) *processConfig {
@@ -409,6 +410,15 @@ func (p *Process) logOutput() {
 		return
 	}
 
+	p.mu.Lock()
+	alreadyLogged := p.outputLogged
+	p.outputLogged = true
+	p.mu.Unlock()
+
+	if alreadyLogged {
+		return
+	}
+
 	if p.stdout.Len() > 0 {
 		p.tb.Logf("testastic: process stdout:\n%s", p.stdout.String())
 	}
@@ -416,6 +426,12 @@ func (p *Process) logOutput() {
 	if p.stderr.Len() > 0 {
 		p.tb.Logf("testastic: process stderr:\n%s", p.stderr.String())
 	}
+}
+
+func (p *Process) markOutputLogged() {
+	p.mu.Lock()
+	p.outputLogged = true
+	p.mu.Unlock()
 }
 
 func validateProcessConfig(tb testing.TB, cfg *processConfig) {
@@ -521,14 +537,20 @@ type readyCheckResult struct {
 	returned   bool
 }
 
-func runReadyCheck(ctx context.Context, checker ReadyChecker) <-chan readyCheckResult {
-	ready := make(chan readyCheckResult, 1)
+func runReadyCheck(ctx context.Context, checker ReadyChecker, done <-chan struct{}) <-chan readyCheckResult {
+	results := make(chan readyCheckResult)
 
 	go func() {
 		result := readyCheckResult{}
 
 		defer func() {
-			ready <- result
+			select {
+			case results <- result:
+			case <-done:
+				if result.panicked {
+					panic(result.panicValue)
+				}
+			}
 		}()
 
 		func() {
@@ -543,7 +565,7 @@ func runReadyCheck(ctx context.Context, checker ReadyChecker) <-chan readyCheckR
 		result.panicked = !result.returned
 	}()
 
-	return ready
+	return results
 }
 
 func waitForReady(ctx context.Context, tb testing.TB, proc *Process, cfg *processConfig) {
@@ -551,6 +573,9 @@ func waitForReady(ctx context.Context, tb testing.TB, proc *Process, cfg *proces
 
 	readyCtx, cancel := context.WithTimeout(ctx, cfg.readyTimeout)
 	defer cancel()
+
+	done := make(chan struct{})
+	defer close(done)
 
 	ticker := time.NewTicker(cfg.readyInterval)
 	defer ticker.Stop()
@@ -561,7 +586,7 @@ func waitForReady(ctx context.Context, tb testing.TB, proc *Process, cfg *proces
 		}
 
 		select {
-		case res := <-runReadyCheck(readyCtx, cfg.readyCheck):
+		case res := <-runReadyCheck(readyCtx, cfg.readyCheck, done):
 			if res.panicked {
 				panic(res.panicValue)
 			}
@@ -612,6 +637,7 @@ func processExitedBeforeReady(tb testing.TB, proc *Process) bool {
 
 func reportProcessExitedBeforeReady(tb testing.TB, proc *Process) {
 	tb.Helper()
+	proc.markOutputLogged()
 	tb.Fatalf(
 		"testastic: process exited before becoming ready\nstdout:\n%s\nstderr:\n%s",
 		proc.stdout.String(), proc.stderr.String(),
@@ -620,6 +646,7 @@ func reportProcessExitedBeforeReady(tb testing.TB, proc *Process) {
 
 func reportProcessNotReady(tb testing.TB, proc *Process, timeout time.Duration) {
 	tb.Helper()
+	proc.markOutputLogged()
 	tb.Fatalf(
 		"testastic: process not ready after %v\nstdout:\n%s\nstderr:\n%s",
 		timeout, proc.stdout.String(), proc.stderr.String(),
