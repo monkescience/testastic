@@ -1,6 +1,7 @@
 package testastic_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -662,5 +663,220 @@ func TestMatcherEdgeCasesAndEmbeddedSupport(t *testing.T) {
 		testastic.True(t, mt.fatal)
 		testastic.Contains(t, mt.message, "matchers are not supported in map keys")
 		testastic.NotContains(t, mt.message, "__TESTASTIC_")
+	})
+}
+
+func mustMarshalJSONString(t *testing.T, value string) string {
+	t.Helper()
+
+	encoded, err := json.Marshal(value)
+	testastic.RequireNoError(t, err)
+
+	return string(encoded)
+}
+
+func TestAnyURLMatcherValidation(t *testing.T) {
+	t.Parallel()
+
+	validURLs := []string{
+		"http://a",
+		"https://example.com",
+		"http://127.0.0.1/health",
+		"http://localhost:8080/api?x=1#top",
+		"https://[::1]:8443/status",
+		"http://[::1]",
+		"HTTP://EXAMPLE.COM",
+		"http://example.com:65535",
+	}
+
+	invalidURLs := []string{
+		"",
+		"http://:8080",
+		"http://@@",
+		"http://[invalid",
+		"http://a%zz",
+		"http://example.com:99999",
+		"http://example.com:99999999999999999999",
+		"http://example.com:0",
+		"http://example.com:",
+		"http://[::1]:",
+		"http://",
+		"ftp://example.com",
+		"http://exa mple.com",
+		"http://example.com/a\tb",
+		"http://example.com/a\x7fb",
+		"http:example.com",
+	}
+
+	t.Run("JSON whole-value and embedded", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected JSON templates using whole-value and embedded anyURL matchers
+		dir := t.TempDir()
+		wholePath := filepath.Join(dir, "whole.json")
+		embeddedPath := filepath.Join(dir, "embedded.json")
+
+		testastic.RequireNoError(t, os.WriteFile(wholePath, []byte(`{"url": "{{anyURL}}"}`), 0o600))
+		testastic.RequireNoError(t, os.WriteFile(embeddedPath, []byte(`{"msg": "visit {{anyURL}} now"}`), 0o600))
+
+		// when: asserting valid URLs against both templates
+		// then: every valid URL matches
+		for _, candidate := range validURLs {
+			testastic.AssertJSON(t, wholePath, `{"url": `+mustMarshalJSONString(t, candidate)+`}`)
+			testastic.AssertJSON(t, embeddedPath, `{"msg": `+mustMarshalJSONString(t, "visit "+candidate+" now")+`}`)
+		}
+
+		// when: asserting invalid URLs and non-string JSON values
+		// then: every invalid input fails the assertion without a fatal parse error
+		for _, candidate := range invalidURLs {
+			mtWhole := &mockT{}
+			testastic.AssertJSON(mtWhole, wholePath, `{"url": `+mustMarshalJSONString(t, candidate)+`}`)
+			testastic.True(t, mtWhole.failed)
+			testastic.False(t, mtWhole.fatal)
+
+			mtEmbedded := &mockT{}
+			testastic.AssertJSON(mtEmbedded, embeddedPath, `{"msg": `+mustMarshalJSONString(t, "visit "+candidate+" now")+`}`)
+			testastic.True(t, mtEmbedded.failed)
+			testastic.False(t, mtEmbedded.fatal)
+		}
+
+		for _, rawActual := range []string{`{"url": 123}`, `{"url": null}`} {
+			mtNonString := &mockT{}
+			testastic.AssertJSON(mtNonString, wholePath, rawActual)
+			testastic.True(t, mtNonString.failed)
+			testastic.False(t, mtNonString.fatal)
+		}
+
+		for _, rawActual := range []string{`{"msg": 123}`, `{"msg": null}`} {
+			mtNonString := &mockT{}
+			testastic.AssertJSON(mtNonString, embeddedPath, rawActual)
+			testastic.True(t, mtNonString.failed)
+			testastic.False(t, mtNonString.fatal)
+		}
+	})
+
+	t.Run("YAML whole-value and embedded", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected YAML templates using whole-value and embedded anyURL matchers
+		dir := t.TempDir()
+		wholePath := filepath.Join(dir, "whole.yaml")
+		embeddedPath := filepath.Join(dir, "embedded.yaml")
+
+		testastic.RequireNoError(t, os.WriteFile(wholePath, []byte("url: {{anyURL}}\n"), 0o600))
+		testastic.RequireNoError(t, os.WriteFile(embeddedPath, []byte("msg: \"visit {{anyURL}} now\"\n"), 0o600))
+
+		// when: asserting valid URLs against both templates
+		// then: every valid URL matches
+		for _, candidate := range validURLs {
+			testastic.AssertYAML(t, wholePath, "url: "+mustMarshalJSONString(t, candidate)+"\n")
+			testastic.AssertYAML(t, embeddedPath, "msg: "+mustMarshalJSONString(t, "visit "+candidate+" now")+"\n")
+		}
+
+		// when: asserting invalid URLs and non-string YAML values
+		// then: every invalid input fails the assertion without a fatal parse error
+		for _, candidate := range invalidURLs {
+			mtWhole := &mockT{}
+			testastic.AssertYAML(mtWhole, wholePath, "url: "+mustMarshalJSONString(t, candidate)+"\n")
+			testastic.True(t, mtWhole.failed)
+			testastic.False(t, mtWhole.fatal)
+
+			mtEmbedded := &mockT{}
+			testastic.AssertYAML(mtEmbedded, embeddedPath, "msg: "+mustMarshalJSONString(t, "visit "+candidate+" now")+"\n")
+			testastic.True(t, mtEmbedded.failed)
+			testastic.False(t, mtEmbedded.fatal)
+		}
+
+		for _, rawActual := range []string{"url: 123\n", "url: null\n"} {
+			mtNonString := &mockT{}
+			testastic.AssertYAML(mtNonString, wholePath, rawActual)
+			testastic.True(t, mtNonString.failed)
+			testastic.False(t, mtNonString.fatal)
+		}
+
+		for _, rawActual := range []string{"msg: 123\n", "msg: null\n"} {
+			mtNonString := &mockT{}
+			testastic.AssertYAML(mtNonString, embeddedPath, rawActual)
+			testastic.True(t, mtNonString.failed)
+			testastic.False(t, mtNonString.fatal)
+		}
+	})
+
+	t.Run("HTML whole-value and embedded", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected HTML templates using whole-value and embedded anyURL matchers in attributes and text
+		dir := t.TempDir()
+		wholeAttrPath := filepath.Join(dir, "whole_attr.html")
+		wholeTextPath := filepath.Join(dir, "whole_text.html")
+		embeddedAttrPath := filepath.Join(dir, "embedded_attr.html")
+		embeddedTextPath := filepath.Join(dir, "embedded_text.html")
+
+		testastic.RequireNoError(t, os.WriteFile(wholeAttrPath, []byte(`<a href="{{anyURL}}">link</a>`), 0o600))
+		testastic.RequireNoError(t, os.WriteFile(wholeTextPath, []byte(`<p>{{anyURL}}</p>`), 0o600))
+		testastic.RequireNoError(t, os.WriteFile(embeddedAttrPath,
+			[]byte(`<a href="redirect?next={{anyURL}}">link</a>`), 0o600))
+		testastic.RequireNoError(t, os.WriteFile(embeddedTextPath, []byte(`<p>visit {{anyURL}} now</p>`), 0o600))
+
+		// when: asserting valid URLs against all templates
+		// then: every valid URL matches
+		for _, candidate := range validURLs {
+			testastic.AssertHTML(t, wholeAttrPath, fmt.Sprintf(`<a href="%s">link</a>`, candidate))
+			testastic.AssertHTML(t, wholeTextPath, fmt.Sprintf(`<p>%s</p>`, candidate))
+			testastic.AssertHTML(t, embeddedAttrPath, fmt.Sprintf(`<a href="redirect?next=%s">link</a>`, candidate))
+			testastic.AssertHTML(t, embeddedTextPath, fmt.Sprintf(`<p>visit %s now</p>`, candidate))
+		}
+
+		// when: asserting invalid URLs against all templates
+		// then: every invalid URL fails the assertion without a fatal parse error
+		for _, candidate := range invalidURLs {
+			for _, tc := range []struct {
+				path   string
+				actual string
+			}{
+				{path: wholeAttrPath, actual: fmt.Sprintf(`<a href="%s">link</a>`, candidate)},
+				{path: wholeTextPath, actual: fmt.Sprintf(`<p>%s</p>`, candidate)},
+				{path: embeddedAttrPath, actual: fmt.Sprintf(`<a href="redirect?next=%s">link</a>`, candidate)},
+				{path: embeddedTextPath, actual: fmt.Sprintf(`<p>visit %s now</p>`, candidate)},
+			} {
+				mt := &mockT{}
+				testastic.AssertHTML(mt, tc.path, tc.actual)
+				testastic.True(t, mt.failed)
+				testastic.False(t, mt.fatal)
+			}
+		}
+	})
+
+	t.Run("plain text whole-line and embedded", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected plain text templates using whole-line and embedded anyURL matchers
+		dir := t.TempDir()
+		wholePath := filepath.Join(dir, "whole.txt")
+		embeddedPath := filepath.Join(dir, "embedded.txt")
+
+		testastic.RequireNoError(t, os.WriteFile(wholePath, []byte("{{anyURL}}\n"), 0o600))
+		testastic.RequireNoError(t, os.WriteFile(embeddedPath, []byte("visit {{anyURL}} now\n"), 0o600))
+
+		// when: asserting valid URLs against both templates
+		// then: every valid URL matches
+		for _, candidate := range validURLs {
+			testastic.AssertFile(t, wholePath, candidate+"\n")
+			testastic.AssertFile(t, embeddedPath, "visit "+candidate+" now\n")
+		}
+
+		// when: asserting invalid URLs against both templates
+		// then: every invalid URL fails the assertion without a fatal parse error
+		for _, candidate := range invalidURLs {
+			mtWhole := &mockT{}
+			testastic.AssertFile(mtWhole, wholePath, candidate+"\n")
+			testastic.True(t, mtWhole.failed)
+			testastic.False(t, mtWhole.fatal)
+
+			mtEmbedded := &mockT{}
+			testastic.AssertFile(mtEmbedded, embeddedPath, "visit "+candidate+" now\n")
+			testastic.True(t, mtEmbedded.failed)
+			testastic.False(t, mtEmbedded.fatal)
+		}
 	})
 }

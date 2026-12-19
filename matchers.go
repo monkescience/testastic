@@ -3,12 +3,15 @@ package testastic
 import (
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
+	"net/url"
 	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // Matcher parsing and registration errors.
@@ -304,21 +307,55 @@ func validDateTimeOffset(offset string) bool {
 	return hour <= "23" && minute <= "59"
 }
 
-type anyURLMatcher struct {
-	re *regexp.Regexp
-}
+type anyURLMatcher struct{}
 
-func (m *anyURLMatcher) Match(actual any) bool {
+func (m anyURLMatcher) Match(actual any) bool {
 	s, ok := actual.(string)
 	if !ok {
 		return false
 	}
 
-	return m.re.MatchString(s)
+	return isValidHTTPURL(s)
 }
 
-func (m *anyURLMatcher) String() string {
+func (m anyURLMatcher) String() string {
 	return "{{anyURL}}"
+}
+
+func isValidHTTPURL(raw string) bool {
+	for _, r := range raw {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return false
+		}
+	}
+
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return false
+	}
+
+	if parsed.Hostname() == "" || strings.HasSuffix(parsed.Host, ":") {
+		return false
+	}
+
+	return isValidOptionalURLPort(parsed.Port())
+}
+
+func isValidOptionalURLPort(port string) bool {
+	if port == "" {
+		return true
+	}
+
+	portNum, err := strconv.Atoi(port)
+	if err != nil {
+		return false
+	}
+
+	return portNum >= 1 && portNum <= math.MaxUint16
 }
 
 // Template function constructors for creating built-in matchers.
@@ -373,8 +410,6 @@ var (
 		"2006-01-02 15:04:05Z07:00",
 		"2006-01-02 15:04:05",
 	}
-	// urlRegex matches HTTP/HTTPS URLs: scheme://host with optional path.
-	urlRegex = regexp.MustCompile(`^https?://[^\s/$.?#].[^\s]*$`)
 )
 
 func anyUUID() Matcher {
@@ -386,7 +421,7 @@ func anyDateTime() Matcher {
 }
 
 func anyURL() Matcher {
-	return &anyURLMatcher{re: urlRegex}
+	return anyURLMatcher{}
 }
 
 // MatcherFactory creates a [Matcher] from arguments extracted from a template expression.

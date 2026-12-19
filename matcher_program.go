@@ -814,8 +814,8 @@ func embeddedMatcherPattern(matcher Matcher) (string, error) {
 		return `(?i:` + stripLineAnchors(typed.re.String()) + `)`, nil
 	case *anyDateTimeMatcher:
 		return stripLineAnchors(typed.re.String()), nil
-	case *anyURLMatcher:
-		return stripLineAnchors(typed.re.String()), nil
+	case anyURLMatcher:
+		return `(?i:https?)://\S+`, nil
 	default:
 		return `(?s:.*)`, nil
 	}
