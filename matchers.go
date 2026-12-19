@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"math/big"
 	"net/url"
 	"reflect"
 	"regexp"
@@ -78,9 +77,9 @@ func (m anyStringMatcher) String() string {
 type anyIntMatcher struct{}
 
 func (m anyIntMatcher) Match(actual any) bool {
-	num, ok := numberToRat(actual)
+	num, ok := numberToDecimal(actual)
 
-	return ok && num.IsInt()
+	return ok && num.isInt()
 }
 
 func (m anyIntMatcher) String() string {
@@ -91,7 +90,7 @@ func (m anyIntMatcher) String() string {
 type anyFloatMatcher struct{}
 
 func (m anyFloatMatcher) Match(actual any) bool {
-	_, ok := numberToRat(actual)
+	_, ok := numberToDecimal(actual)
 
 	return ok
 }
@@ -170,14 +169,14 @@ type oneOfMatcher struct {
 }
 
 func (m *oneOfMatcher) Match(actual any) bool {
-	actNum, actIsNum := numberToRat(actual)
+	actNum, actIsNum := numberToDecimal(actual)
 
 	for _, candidate := range m.values {
 		if actIsNum {
 			// Numbers decoded from JSON arrive as json.Number, so compare
 			// numerically (consistent with anyInt/anyFloat) rather than by
 			// dynamic type, which would never match a string candidate.
-			if candNum, ok := oneOfValueToRat(candidate); ok && candNum.Cmp(actNum) == 0 {
+			if candNum, ok := oneOfValueToDecimal(candidate); ok && candNum.equal(actNum) {
 				return true
 			}
 
@@ -194,15 +193,15 @@ func (m *oneOfMatcher) Match(actual any) bool {
 	return false
 }
 
-// oneOfValueToRat converts a oneOf candidate to a rational for numeric
-// comparison. Candidates parsed from template syntax are always strings, so a
-// numeric-looking string is parsed as a JSON number.
-func oneOfValueToRat(candidate any) (*big.Rat, bool) {
+// oneOfValueToDecimal converts a oneOf candidate to a canonical decimal for
+// numeric comparison. Candidates parsed from template syntax are always
+// strings, so a numeric-looking string is parsed as a JSON number.
+func oneOfValueToDecimal(candidate any) (canonicalDecimal, bool) {
 	if s, ok := candidate.(string); ok {
-		return parseJSONNumberRat(s)
+		return parseJSONNumberDecimal(s)
 	}
 
-	return numberToRat(candidate)
+	return numberToDecimal(candidate)
 }
 
 func (m *oneOfMatcher) String() string {

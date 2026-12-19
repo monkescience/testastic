@@ -4,17 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"math/big"
 	"reflect"
-	"regexp"
 	"slices"
-	"strconv"
 )
-
-// jsonNumberPattern matches the JSON number grammar (RFC 8259). It is stricter
-// than big.Rat.SetString, which also accepts Go-only literals like "0x1p4" or
-// "1_000" that no JSON or YAML decoder can produce.
-var jsonNumberPattern = regexp.MustCompile(`^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$`)
 
 //nolint:funlen // Complex type dispatch is clearer in one function.
 func compareWithTrace(expected, actual any, path string, cfg *config, trace *comparisonTrace) []difference {
@@ -493,16 +485,17 @@ func matchUnorderedValues(expected, actual []any, path string, cfg *config) unor
 }
 
 type unorderedCandidate struct {
-	value  any
-	number *big.Rat
+	value    any
+	number   canonicalDecimal
+	isNumber bool
 }
 
 func prepareUnorderedCandidates(values []any) []unorderedCandidate {
 	candidates := make([]unorderedCandidate, len(values))
 
 	for index, value := range values {
-		number, _ := numberToRat(value)
-		candidates[index] = unorderedCandidate{value: value, number: number}
+		number, isNumber := numberToDecimal(value)
+		candidates[index] = unorderedCandidate{value: value, number: number, isNumber: isNumber}
 	}
 
 	return candidates
@@ -513,8 +506,8 @@ func (c unorderedCandidate) matches(actual unorderedCandidate, path string, cfg 
 		return true
 	}
 
-	if c.number != nil && actual.number != nil {
-		return c.number.Num().Cmp(actual.number.Num()) == 0 && c.number.Denom().Cmp(actual.number.Denom()) == 0
+	if c.isNumber && actual.isNumber {
+		return c.number.equal(actual.number)
 	}
 
 	switch expected := c.value.(type) {
@@ -570,12 +563,13 @@ func matchesStringBoolObject(expected, actual map[string]any, path string, cfg *
 }
 
 func compareNumbers(expected, actual any, path string) []difference {
-	expNum, expOK := numberToRat(expected)
+	expNum, expOK := numberToDecimal(expected)
 
-	actNum, actOK := numberToRat(actual)
+	actNum, actOK := numberToDecimal(actual)
 	if !expOK || !actOK {
-		// big.Rat cannot represent infinities, but identical infinities are
-		// still equal. NaN intentionally remains unequal to everything.
+		// Canonical decimals represent only finite numbers, but identical
+		// infinities are still equal. NaN intentionally remains unequal to
+		// everything.
 		if exp, ok := floatInfSign(expected); ok {
 			if act, ok := floatInfSign(actual); ok && exp == act {
 				return nil
@@ -590,7 +584,7 @@ func compareNumbers(expected, actual any, path string) []difference {
 		}}
 	}
 
-	if expNum.Cmp(actNum) != 0 {
+	if !expNum.equal(actNum) {
 		return []difference{{
 			Path:     path,
 			Expected: expected,
@@ -624,74 +618,6 @@ func floatInfSign(v any) (int, bool) {
 	default:
 		return 0, false
 	}
-}
-
-func numberToRat(value any) (*big.Rat, bool) {
-	switch v := value.(type) {
-	case json.Number:
-		return parseJSONNumberRat(v.String())
-	case float64:
-		if math.IsNaN(v) || math.IsInf(v, 0) {
-			return nil, false
-		}
-
-		return parseNumberRat(strconv.FormatFloat(v, 'g', -1, 64))
-	case float32:
-		f := float64(v)
-		if math.IsNaN(f) || math.IsInf(f, 0) {
-			return nil, false
-		}
-
-		return parseNumberRat(strconv.FormatFloat(f, 'g', -1, 32))
-	case int:
-		return intRat(int64(v)), true
-	case int8:
-		return intRat(int64(v)), true
-	case int16:
-		return intRat(int64(v)), true
-	case int32:
-		return intRat(int64(v)), true
-	case int64:
-		return intRat(v), true
-	case uint:
-		return uintRat(uint64(v)), true
-	case uint8:
-		return uintRat(uint64(v)), true
-	case uint16:
-		return uintRat(uint64(v)), true
-	case uint32:
-		return uintRat(uint64(v)), true
-	case uint64:
-		return uintRat(v), true
-	default:
-		return nil, false
-	}
-}
-
-func parseNumberRat(s string) (*big.Rat, bool) {
-	rat := new(big.Rat)
-
-	return rat.SetString(s)
-}
-
-// parseJSONNumberRat parses s as a JSON number, rejecting Go-only literal forms
-// that big.Rat.SetString would otherwise accept.
-func parseJSONNumberRat(s string) (*big.Rat, bool) {
-	if !jsonNumberPattern.MatchString(s) {
-		return nil, false
-	}
-
-	return new(big.Rat).SetString(s)
-}
-
-func intRat(v int64) *big.Rat {
-	return new(big.Rat).SetInt64(v)
-}
-
-func uintRat(v uint64) *big.Rat {
-	integer := new(big.Int).SetUint64(v)
-
-	return new(big.Rat).SetInt(integer)
 }
 
 func parseActualJSON(data []byte) (any, error) {
