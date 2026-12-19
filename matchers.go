@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -165,33 +166,39 @@ func (m *regexMatcher) String() string {
 	return fmt.Sprintf("{{regex `%s`}}", m.pattern)
 }
 
+// oneOfMatcher matches values against one of its quoted candidates: exact
+// string values, JSON/YAML numbers matching numeric candidates (for example,
+// "1" matches 1 and 1.0), and JSON/YAML booleans matching exact "true" or
+// "false".
 type oneOfMatcher struct {
 	values []any
 }
 
 func (m *oneOfMatcher) Match(actual any) bool {
-	actNum, actIsNum := numberToDecimal(actual)
-
-	for _, candidate := range m.values {
-		if actIsNum {
+	if actNum, ok := numberToDecimal(actual); ok {
+		return slices.ContainsFunc(m.values, func(candidate any) bool {
 			// Numbers decoded from JSON arrive as json.Number, so compare
 			// numerically (consistent with anyInt/anyFloat) rather than by
 			// dynamic type, which would never match a string candidate.
-			if candNum, ok := oneOfValueToDecimal(candidate); ok && candNum.equal(actNum) {
-				return true
-			}
+			candNum, ok := oneOfValueToDecimal(candidate)
 
-			continue
-		}
-
-		// reflect.DeepEqual handles structured values and never panics, unlike
-		// == on uncomparable types such as maps and slices.
-		if reflect.DeepEqual(candidate, actual) {
-			return true
-		}
+			return ok && candNum.equal(actNum)
+		})
 	}
 
-	return false
+	if actBool, ok := actual.(bool); ok {
+		return slices.ContainsFunc(m.values, func(candidate any) bool {
+			candBool, ok := oneOfValueToBool(candidate)
+
+			return ok && candBool == actBool
+		})
+	}
+
+	return slices.ContainsFunc(m.values, func(candidate any) bool {
+		// reflect.DeepEqual handles structured values and never panics, unlike
+		// == on uncomparable types such as maps and slices.
+		return reflect.DeepEqual(candidate, actual)
+	})
 }
 
 // oneOfValueToDecimal converts a oneOf candidate to a canonical decimal for
@@ -205,6 +212,25 @@ func oneOfValueToDecimal(candidate any) (canonicalDecimal, bool) {
 	return numberToDecimal(candidate)
 }
 
+// oneOfValueToBool converts a oneOf candidate to a boolean for matching JSON
+// and YAML boolean values. Only exact "true" and "false" strings (or bool
+// values) convert, while numeric or mixed-case strings do not.
+func oneOfValueToBool(candidate any) (bool, bool) {
+	switch v := candidate.(type) {
+	case string:
+		switch v {
+		case strconv.FormatBool(true):
+			return true, true
+		case strconv.FormatBool(false):
+			return false, true
+		}
+	case bool:
+		return v, true
+	}
+
+	return false, false
+}
+
 func (m *oneOfMatcher) String() string {
 	quoted := make([]string, len(m.values))
 	for i, v := range m.values {
@@ -214,7 +240,8 @@ func (m *oneOfMatcher) String() string {
 	return fmt.Sprintf("{{oneOf %s}}", strings.Join(quoted, " "))
 }
 
-// anyUUIDMatcher matches UUID strings (RFC 4122).
+// anyUUIDMatcher matches case-insensitive 8-4-4-4-12 hexadecimal UUID strings
+// (any version/variant, including nil UUIDs and v7/v8).
 type anyUUIDMatcher struct {
 	re *regexp.Regexp
 }

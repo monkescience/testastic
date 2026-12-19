@@ -37,12 +37,16 @@
 //   - {{anyFloat}} - matches any number
 //   - {{anyBool}} - matches any boolean
 //   - {{anyValue}} - matches any value including null
-//   - {{anyUUID}} - matches UUID strings (RFC 4122 hex format)
+//   - {{anyUUID}} - matches case-insensitive 8-4-4-4-12 hexadecimal UUID
+//     strings (any version/variant, including nil UUIDs and v7/v8)
 //   - {{anyDateTime}} - matches ISO 8601 datetime strings
 //   - {{anyURL}} - matches HTTP and HTTPS URL strings
 //   - {{ignore}} - skips the field during comparison
 //   - {{regex `pattern`}} - matches against a regular expression
-//   - {{oneOf "a" "b"}} - matches one of the specified values
+//   - {{oneOf "a" "b"}} - matches one of the quoted candidates: exact string
+//     values, JSON/YAML numbers matching numeric candidates (for example, "1"
+//     matches 1 and 1.0), and JSON/YAML booleans matching exact "true" or
+//     "false"
 //
 // Matchers work both as whole values and embedded inside string values across
 // JSON, YAML, HTML, and plain text files. For expected files containing literal

@@ -1017,3 +1017,317 @@ func TestAnyURLMatcherValidation(t *testing.T) {
 		}
 	})
 }
+
+func TestAnyUUIDMatcherValidation(t *testing.T) {
+	t.Parallel()
+
+	validUUIDs := []struct {
+		name  string
+		value string
+	}{
+		{name: "lowercase v4", value: "550e8400-e29b-41d4-a716-446655440000"},
+		{name: "uppercase v4", value: "550E8400-E29B-41D4-A716-446655440000"},
+		{name: "mixed-case v4", value: "550e8400-E29b-41D4-a716-446655440000"},
+		{name: "nil UUID", value: "00000000-0000-0000-0000-000000000000"},
+		{name: "v7 UUID", value: "018f6b1c-7e2a-7c3b-8a4f-123456789abc"},
+		{name: "v8 UUID", value: "ffffffff-ffff-8fff-ffff-ffffffffffff"},
+	}
+
+	invalidUUIDs := []struct {
+		name  string
+		value string
+	}{
+		{name: "non-hex character", value: "550e8400-e29b-41d4-a716-44665544000g"},
+		{name: "too short", value: "550e8400-e29b-41d4-a716-44665544000"},
+		{name: "too long", value: "550e8400-e29b-41d4-a716-4466554400000"},
+		{name: "wrong hyphen grouping", value: "550e8400e-29b-41d4-a716-446655440000"},
+		{name: "missing hyphens", value: "550e8400e29b41d4a716446655440000"},
+		{name: "empty string", value: ""},
+	}
+
+	t.Run("JSON whole-value and embedded", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected JSON templates using whole-value and embedded anyUUID matchers
+		dir := t.TempDir()
+		wholePath := filepath.Join(dir, "whole.json")
+		embeddedPath := filepath.Join(dir, "embedded.json")
+
+		writeTestFile(t, wholePath, `{"id": "{{anyUUID}}"}`)
+		writeTestFile(t, embeddedPath, `{"path": "/items/{{anyUUID}}/details"}`)
+
+		// when: asserting valid UUID variants against both templates
+		// then: every case-insensitive 8-4-4-4-12 hex UUID matches
+		for _, tc := range validUUIDs {
+			testastic.AssertJSON(t, wholePath, `{"id": `+mustMarshalJSONString(t, tc.value)+`}`)
+			testastic.AssertJSON(t, embeddedPath,
+				`{"path": `+mustMarshalJSONString(t, "/items/"+tc.value+"/details")+`}`)
+		}
+
+		// when: asserting invalid UUID strings and non-string JSON values
+		// then: every invalid input fails the assertion without a fatal parse error
+		for _, tc := range invalidUUIDs {
+			mtWhole := &mockT{}
+			testastic.AssertJSON(mtWhole, wholePath, `{"id": `+mustMarshalJSONString(t, tc.value)+`}`)
+
+			if !mtWhole.failed || mtWhole.fatal {
+				t.Errorf("JSON whole %s (%q): got failed=%v fatal=%v, want failed=true fatal=false",
+					tc.name, tc.value, mtWhole.failed, mtWhole.fatal)
+			}
+
+			mtEmbedded := &mockT{}
+			testastic.AssertJSON(mtEmbedded, embeddedPath,
+				`{"path": `+mustMarshalJSONString(t, "/items/"+tc.value+"/details")+`}`)
+
+			if !mtEmbedded.failed || mtEmbedded.fatal {
+				t.Errorf("JSON embedded %s (%q): got failed=%v fatal=%v, want failed=true fatal=false",
+					tc.name, tc.value, mtEmbedded.failed, mtEmbedded.fatal)
+			}
+		}
+
+		for _, rawActual := range []string{`{"id": 123}`, `{"id": true}`, `{"id": null}`} {
+			mtNonString := &mockT{}
+			testastic.AssertJSON(mtNonString, wholePath, rawActual)
+
+			if !mtNonString.failed || mtNonString.fatal {
+				t.Errorf("JSON whole %s: got failed=%v fatal=%v, want failed=true fatal=false",
+					rawActual, mtNonString.failed, mtNonString.fatal)
+			}
+		}
+	})
+
+	t.Run("YAML whole-value and embedded", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected YAML templates using whole-value and embedded anyUUID matchers
+		dir := t.TempDir()
+		wholePath := filepath.Join(dir, "whole.yaml")
+		embeddedPath := filepath.Join(dir, "embedded.yaml")
+
+		writeTestFile(t, wholePath, "id: {{anyUUID}}\n")
+		writeTestFile(t, embeddedPath, "path: \"/items/{{anyUUID}}/details\"\n")
+
+		// when: asserting valid UUID variants against both templates
+		// then: every case-insensitive 8-4-4-4-12 hex UUID matches
+		for _, tc := range validUUIDs {
+			testastic.AssertYAML(t, wholePath, "id: "+mustMarshalJSONString(t, tc.value)+"\n")
+			testastic.AssertYAML(t, embeddedPath,
+				"path: "+mustMarshalJSONString(t, "/items/"+tc.value+"/details")+"\n")
+		}
+
+		// when: asserting invalid UUID strings and non-string YAML values
+		// then: every invalid input fails the assertion without a fatal parse error
+		for _, tc := range invalidUUIDs {
+			mtWhole := &mockT{}
+			testastic.AssertYAML(mtWhole, wholePath, "id: "+mustMarshalJSONString(t, tc.value)+"\n")
+
+			if !mtWhole.failed || mtWhole.fatal {
+				t.Errorf("YAML whole %s (%q): got failed=%v fatal=%v, want failed=true fatal=false",
+					tc.name, tc.value, mtWhole.failed, mtWhole.fatal)
+			}
+
+			mtEmbedded := &mockT{}
+			testastic.AssertYAML(mtEmbedded, embeddedPath,
+				"path: "+mustMarshalJSONString(t, "/items/"+tc.value+"/details")+"\n")
+
+			if !mtEmbedded.failed || mtEmbedded.fatal {
+				t.Errorf("YAML embedded %s (%q): got failed=%v fatal=%v, want failed=true fatal=false",
+					tc.name, tc.value, mtEmbedded.failed, mtEmbedded.fatal)
+			}
+		}
+
+		for _, rawActual := range []string{"id: 123\n", "id: true\n", "id: null\n"} {
+			mtNonString := &mockT{}
+			testastic.AssertYAML(mtNonString, wholePath, rawActual)
+
+			if !mtNonString.failed || mtNonString.fatal {
+				t.Errorf("YAML whole %q: got failed=%v fatal=%v, want failed=true fatal=false",
+					rawActual, mtNonString.failed, mtNonString.fatal)
+			}
+		}
+	})
+}
+
+func TestOneOfMatcherTypeSemantics(t *testing.T) {
+	t.Parallel()
+
+	t.Run("numeric candidates match strings and equivalent numbers in JSON and YAML", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected JSON and YAML templates with numeric string oneOf candidates
+		dir := t.TempDir()
+		jsonPath := filepath.Join(dir, "numeric.json")
+		yamlPath := filepath.Join(dir, "numeric.yaml")
+
+		writeTestFile(t, jsonPath, `{"val": "{{oneOf \"1\" \"2\"}}"}`)
+		writeTestFile(t, yamlPath, "val: {{oneOf \"1\" \"2\"}}\n")
+
+		// when: asserting matching string and numeric values
+		// then: exact strings and numerically equal integers and floats match in both formats
+		for _, actual := range []string{`{"val": "1"}`, `{"val": "2"}`, `{"val": 1}`, `{"val": 1.0}`, `{"val": 2}`} {
+			testastic.AssertJSON(t, jsonPath, actual)
+		}
+
+		for _, actual := range []string{"val: \"1\"\n", "val: \"2\"\n", "val: 1\n", "val: 1.0\n", "val: 2\n"} {
+			testastic.AssertYAML(t, yamlPath, actual)
+		}
+
+		// when: asserting non-matching strings, numbers, booleans, and null
+		// then: every non-matching value fails the assertion without a fatal error
+		for _, actual := range []string{`{"val": "1.0"}`, `{"val": "3"}`, `{"val": 3}`, `{"val": true}`, `{"val": null}`} {
+			mt := &mockT{}
+			testastic.AssertJSON(mt, jsonPath, actual)
+
+			if !mt.failed || mt.fatal {
+				t.Errorf("JSON %s: got failed=%v fatal=%v, want failed=true fatal=false",
+					actual, mt.failed, mt.fatal)
+			}
+		}
+
+		for _, actual := range []string{"val: \"1.0\"\n", "val: \"3\"\n", "val: 3\n", "val: true\n", "val: null\n"} {
+			mt := &mockT{}
+			testastic.AssertYAML(mt, yamlPath, actual)
+
+			if !mt.failed || mt.fatal {
+				t.Errorf("YAML %q: got failed=%v fatal=%v, want failed=true fatal=false",
+					actual, mt.failed, mt.fatal)
+			}
+		}
+	})
+
+	t.Run("boolean candidates match strings and booleans in JSON and YAML", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected JSON and YAML templates with boolean oneOf candidates
+		dir := t.TempDir()
+		bothJSON := filepath.Join(dir, "both.json")
+		bothYAML := filepath.Join(dir, "both.yaml")
+		trueOnlyJSON := filepath.Join(dir, "true_only.json")
+		trueOnlyYAML := filepath.Join(dir, "true_only.yaml")
+		mixedJSON := filepath.Join(dir, "mixed.json")
+		mixedYAML := filepath.Join(dir, "mixed.yaml")
+
+		writeTestFile(t, bothJSON, `{"flag": "{{oneOf \"true\" \"false\"}}"}`)
+		writeTestFile(t, bothYAML, "flag: {{oneOf \"true\" \"false\"}}\n")
+		writeTestFile(t, trueOnlyJSON, `{"flag": "{{oneOf \"true\"}}"}`)
+		writeTestFile(t, trueOnlyYAML, "flag: {{oneOf \"true\"}}\n")
+		writeTestFile(t, mixedJSON, `{"mode": "{{oneOf \"false\" \"auto\"}}"}`)
+		writeTestFile(t, mixedYAML, "mode: {{oneOf \"false\" \"auto\"}}\n")
+
+		// when: asserting matching string and boolean values
+		// then: exact strings and matching booleans pass in both JSON and YAML
+		for _, actual := range []string{`{"flag": "true"}`, `{"flag": "false"}`, `{"flag": true}`, `{"flag": false}`} {
+			testastic.AssertJSON(t, bothJSON, actual)
+		}
+
+		for _, actual := range []string{"flag: \"true\"\n", "flag: \"false\"\n", "flag: true\n", "flag: false\n"} {
+			testastic.AssertYAML(t, bothYAML, actual)
+		}
+
+		for _, actual := range []string{`{"flag": "true"}`, `{"flag": true}`} {
+			testastic.AssertJSON(t, trueOnlyJSON, actual)
+		}
+
+		for _, actual := range []string{"flag: \"true\"\n", "flag: true\n"} {
+			testastic.AssertYAML(t, trueOnlyYAML, actual)
+		}
+
+		for _, actual := range []string{`{"mode": false}`, `{"mode": "false"}`, `{"mode": "auto"}`} {
+			testastic.AssertJSON(t, mixedJSON, actual)
+		}
+
+		for _, actual := range []string{"mode: false\n", "mode: \"false\"\n", "mode: auto\n"} {
+			testastic.AssertYAML(t, mixedYAML, actual)
+		}
+
+		// when: asserting mismatched booleans, uppercase strings, numbers, and null
+		// then: every non-matching value fails without a fatal error
+		for _, actual := range []string{
+			`{"flag": false}`,
+			`{"flag": "false"}`,
+			`{"flag": "TRUE"}`,
+			`{"flag": 1}`,
+			`{"flag": null}`,
+		} {
+			mt := &mockT{}
+			testastic.AssertJSON(mt, trueOnlyJSON, actual)
+
+			if !mt.failed || mt.fatal {
+				t.Errorf("JSON trueOnly %s: got failed=%v fatal=%v, want failed=true fatal=false",
+					actual, mt.failed, mt.fatal)
+			}
+		}
+
+		for _, actual := range []string{
+			"flag: false\n",
+			"flag: \"false\"\n",
+			"flag: \"TRUE\"\n",
+			"flag: 1\n",
+			"flag: null\n",
+		} {
+			mt := &mockT{}
+			testastic.AssertYAML(mt, trueOnlyYAML, actual)
+
+			if !mt.failed || mt.fatal {
+				t.Errorf("YAML trueOnly %q: got failed=%v fatal=%v, want failed=true fatal=false",
+					actual, mt.failed, mt.fatal)
+			}
+		}
+	})
+
+	t.Run("non-exact boolean-like candidates do not match JSON or YAML booleans", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected JSON and YAML templates with uppercase, shorthand, and numeric candidates
+		dir := t.TempDir()
+		truthyJSON := filepath.Join(dir, "truthy.json")
+		truthyYAML := filepath.Join(dir, "truthy.yaml")
+		falsyJSON := filepath.Join(dir, "falsy.json")
+		falsyYAML := filepath.Join(dir, "falsy.yaml")
+
+		writeTestFile(t, truthyJSON, `{"flag": "{{oneOf \"TRUE\" \"True\" \"1\" \"t\"}}"}`)
+		writeTestFile(t, truthyYAML, "flag: {{oneOf \"TRUE\" \"True\" \"1\" \"t\"}}\n")
+		writeTestFile(t, falsyJSON, `{"flag": "{{oneOf \"FALSE\" \"False\" \"0\" \"f\"}}"}`)
+		writeTestFile(t, falsyYAML, "flag: {{oneOf \"FALSE\" \"False\" \"0\" \"f\"}}\n")
+
+		// when: asserting JSON and YAML boolean true and false
+		// then: non-exact candidates do not match booleans
+		for _, tc := range []struct {
+			name   string
+			assert func(mt *mockT)
+		}{
+			{
+				name: "JSON true",
+				assert: func(mt *mockT) {
+					testastic.AssertJSON(mt, truthyJSON, `{"flag": true}`)
+				},
+			},
+			{
+				name: "YAML true",
+				assert: func(mt *mockT) {
+					testastic.AssertYAML(mt, truthyYAML, "flag: true\n")
+				},
+			},
+			{
+				name: "JSON false",
+				assert: func(mt *mockT) {
+					testastic.AssertJSON(mt, falsyJSON, `{"flag": false}`)
+				},
+			},
+			{
+				name: "YAML false",
+				assert: func(mt *mockT) {
+					testastic.AssertYAML(mt, falsyYAML, "flag: false\n")
+				},
+			},
+		} {
+			mt := &mockT{}
+			tc.assert(mt)
+
+			if !mt.failed || mt.fatal {
+				t.Errorf("%s: got failed=%v fatal=%v, want failed=true fatal=false",
+					tc.name, mt.failed, mt.fatal)
+			}
+		}
+	})
+}

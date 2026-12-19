@@ -359,6 +359,33 @@ func TestOneOfMatcher_MatchesNumericJSONValues(t *testing.T) {
 	}
 }
 
+func TestOneOfMatcher_MatchesBooleanValues(t *testing.T) {
+	t.Parallel()
+
+	// given: boolean actual values
+	// when: matching string and bool candidates against boolean actuals
+	// then: exact "true"/"false" strings and matching bools succeed, while non-exact strings fail
+	if !oneOf("true", "false").Match(true) {
+		t.Error("expected oneOf string candidates to match true")
+	}
+
+	if !oneOf("true", "false").Match(false) {
+		t.Error("expected oneOf string candidates to match false")
+	}
+
+	if !oneOf(true).Match(true) {
+		t.Error("expected oneOf bool candidate to match true")
+	}
+
+	if oneOf(true).Match(false) {
+		t.Error("expected oneOf(true) not to match false")
+	}
+
+	if oneOf("TRUE", "1").Match(true) {
+		t.Error("expected non-exact candidates not to match true")
+	}
+}
+
 func TestOneOfMatcher_DoesNotPanicOnUncomparableValue(t *testing.T) {
 	t.Parallel()
 

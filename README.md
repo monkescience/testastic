@@ -81,14 +81,16 @@ Expected files support template matchers for dynamic values:
 | `{{anyFloat}}` | Matches any number |
 | `{{anyBool}}` | Matches any boolean |
 | `{{anyValue}}` | Matches any value including null |
-| `{{anyUUID}}` | Matches UUID strings (RFC 4122 hex format) |
+| `{{anyUUID}}` | Matches case-insensitive 8-4-4-4-12 hexadecimal UUID strings (any version/variant, including nil UUIDs and v7/v8) |
 | `{{anyDateTime}}` | Matches ISO 8601 datetime strings |
 | `{{anyURL}}` | Matches HTTP and HTTPS URL strings |
 | `{{ignore}}` | Skips the field during comparison |
 | `{{regex \`pattern\`}}` | Matches against a regular expression |
-| `{{oneOf "a" "b"}}` | Matches one of the specified values |
+| `{{oneOf "a" "b"}}` | Matches one of the quoted candidates (strings, JSON/YAML numbers, or exact `"true"`/`"false"` booleans) |
 
 Matchers work both as whole values and embedded inside strings across JSON, YAML, HTML, and plain text files.
+
+In JSON and YAML, `{{oneOf ...}}` candidates are always quoted strings. They match exact string values, JSON/YAML numbers when a candidate is a numeric string (for example, `{{oneOf "1" "2"}}` matches `"1"`, `1`, and `1.0`), and JSON/YAML booleans when a candidate is exact `"true"` or `"false"` (for example, `{{oneOf "true" "false"}}` matches `"true"`, `true`, `"false"`, and `false`).
 
 ### Literal `{{...}}` and Custom Delimiters
 
