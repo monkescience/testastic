@@ -14,7 +14,10 @@ import (
 	"time"
 )
 
-const defaultRunTimeout = 30 * time.Second
+const (
+	defaultRunTimeout = 30 * time.Second
+	maxRunWaitDelay   = 5 * time.Second
+)
 
 var errBuildBinaryRequiresImportPath = errors.New("BuildBinary requires importPath")
 
@@ -195,13 +198,7 @@ func (b *Binary) RunWithOptions(tb testing.TB, args []string, opts ...RunOption)
 	stderr := &capturedOutput{}
 	coverDir := setupCoverDir(tb, cfg.coverDir)
 
-	cmd := exec.CommandContext(ctx, b.path, args...) //nolint:gosec // args are from test config
-	cmd.WaitDelay = cfg.timeout
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
-	cmd.Stdin = cfg.stdin
-	cmd.Env = append(append(os.Environ(), cfg.env...), "GOCOVERDIR="+coverDir)
-	cmd.Dir = cfg.workDir
+	cmd := newRunCommand(ctx, b.path, args, cfg, stdout, stderr, coverDir)
 
 	err := cmd.Run()
 	result := &RunResult{
@@ -294,6 +291,21 @@ func newRunConfig(binary *Binary, opts []RunOption) *runConfig {
 	}
 
 	return cfg
+}
+
+func newRunCommand(
+	ctx context.Context, binaryPath string, args []string, cfg *runConfig,
+	stdout, stderr io.Writer, coverDir string,
+) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, binaryPath, args...) //nolint:gosec // args are from test config
+	cmd.WaitDelay = min(cfg.timeout, maxRunWaitDelay)
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	cmd.Stdin = cfg.stdin
+	cmd.Env = append(append(os.Environ(), cfg.env...), "GOCOVERDIR="+coverDir)
+	cmd.Dir = cfg.workDir
+
+	return cmd
 }
 
 func validateBuildConfig(tb testing.TB, cfg *buildConfig) {
