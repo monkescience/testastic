@@ -1,5 +1,31 @@
 # Changelog
 
+## [v0.7.0](https://github.com/monkescience/testastic/compare/v0.6.0...v0.7.0) (2026-12-19)
+
+### ⚠ BREAKING CHANGES
+
+- **update:** replace failing matchers with actual values on update ([a57bf72](https://github.com/monkescience/testastic/commit/a57bf721e9365d5e0c7d010806539fbff75beee8))
+  > - `AssertJSON` and `AssertYAML` now replace failing matchers (whole-value, embedded, unordered-array, and root-level) with the actual value during golden-file updates (`Update()`, `TESTASTIC_UPDATE=true`, or `-update`), matching `AssertHTML` and `AssertFile` so follow-up test runs pass immediately. Passing matchers and `{{ignore}}` remain preserved.
+  > - Tests that relied on `AssertJSON` or `AssertYAML` keeping a matcher that rejected the new actual value will now see that matcher replaced by the actual value. Review `git diff` after running updates to restore or adjust matchers when a mismatch was unintentional, or use `{{ignore}}` to skip validation unconditionally.
+
+### Features
+
+- **diff:** window large document diffs and add context options ([8694bac](https://github.com/monkescience/testastic/commit/8694bac36a359e9483ae2a60bc9234dd507de137))
+  > - Document failure diffs (`AssertJSON`, `AssertYAML`, `AssertHTML`, `AssertFile`, and their `Require*` counterparts) now automatically collapse unchanged regions into unified diff hunks (`@@ -start,count +start,count @@`) with 3 lines of context when expected or actual content exceeds 50 lines. Documents up to 50 lines continue rendering in full.
+  > - Added `WithDiffContext(lines int)` to customize the context window size and `FullDiff()` to always render every unchanged line regardless of document size.
+- **assert:** accept defined string and byte-slice inputs ([fd914e5](https://github.com/monkescience/testastic/commit/fd914e56e92838a004bfc6bbe974ddf6bab796b3))
+
+### Bug Fixes
+
+- **process:** prevent nil-receiver and post-fatal panics ([473b6ee](https://github.com/monkescience/testastic/commit/473b6eebfad31d95be9b7861e8cf93857644d325))
+- **process:** avoid duplicate readiness logs and preserve late panics ([dfdbf2d](https://github.com/monkescience/testastic/commit/dfdbf2dde33d2edbde951164200b2d709d9f9a3f))
+- **update:** replace failing matchers with actual values on update ([a57bf72](https://github.com/monkescience/testastic/commit/a57bf721e9365d5e0c7d010806539fbff75beee8))
+- **assert:** fail fatally on invalid ErrorAs target ([70759c1](https://github.com/monkescience/testastic/commit/70759c1ac6dd49d28860e9c3fdadff0a07951a11))
+- **assert:** align Eventually timeout messages and error color ([5010b26](https://github.com/monkescience/testastic/commit/5010b26dec30d3709ce7dc05d0763e23ce3d27e3))
+- **diff:** show matcher descriptions for missing JSON and YAML nodes ([1555120](https://github.com/monkescience/testastic/commit/155512088601e656d685335a0c3429db85eab6c8))
+- **color:** honor falsy FORCE_COLOR/CI, stdout TTY, and live env ([1050ca7](https://github.com/monkescience/testastic/commit/1050ca74808863412bc6448ff135d35b0f75e876))
+- **process:** validate BuildBinary importPath and build args ([6b20825](https://github.com/monkescience/testastic/commit/6b208256d206c145f4ec3eb8c4dc39086452158c))
+
 ## [v0.6.0](https://github.com/monkescience/testastic/compare/v0.5.0...v0.6.0) (2026-12-19)
 
 ### ⚠ BREAKING CHANGES
