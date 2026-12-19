@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/monkescience/testastic"
+	"github.com/monkescience/testastic/testdata/buildhelper"
 )
 
 func TestBuildBinary(t *testing.T) {
@@ -23,6 +24,76 @@ func TestBuildBinary(t *testing.T) {
 		// then: the reusable binary executes successfully
 		testastic.Equal(t, 0, result.ExitCode)
 		testastic.Equal(t, "built in test", result.Stdout)
+	})
+
+	t.Run("honors t.Chdir when WithWorkDir is omitted", func(t *testing.T) {
+		// given: the test changes its working directory to testdata
+		expectedDir, err := filepath.Abs("testdata")
+		testastic.RequireNoError(t, err)
+
+		expectedInfo, err := os.Stat(expectedDir)
+		testastic.RequireNoError(t, err)
+
+		t.Chdir("testdata")
+
+		// when: building and running a CLI fixture using a relative import path
+		binary := testastic.BuildBinary(t, "./testcli")
+		result := binary.Run(t, "cwd")
+
+		// then: build resolves from the active working directory and run inherits it
+		testastic.Equal(t, 0, result.ExitCode)
+
+		actualInfo, err := os.Stat(result.Stdout)
+		testastic.RequireNoError(t, err)
+		testastic.True(t, os.SameFile(expectedInfo, actualInfo))
+	})
+
+	t.Run("resolves relative import paths via wrapper helper in another package", func(t *testing.T) {
+		// given: a helper package wrapping BuildBinary in a subdirectory
+		repoRoot, err := os.Getwd()
+		testastic.RequireNoError(t, err)
+
+		repoRootInfo, err := os.Stat(repoRoot)
+		testastic.RequireNoError(t, err)
+
+		// when: building and running a CLI fixture through the helper package
+		binary := buildhelper.Build(t, "./testdata/testcli")
+		result := binary.Run(t, "cwd")
+
+		// then: the build and default run use the test package working directory
+		testastic.Equal(t, 0, result.ExitCode)
+
+		actualInfo, err := os.Stat(result.Stdout)
+		testastic.RequireNoError(t, err)
+		testastic.True(t, os.SameFile(repoRootInfo, actualInfo))
+	})
+
+	t.Run("overrides build and run work dir with explicit WithWorkDir", func(t *testing.T) {
+		// given: a custom build directory containing the fixture and a separate run directory
+		buildDir := filepath.Join(".", "testdata")
+		buildDirInfo, err := os.Stat(buildDir)
+		testastic.RequireNoError(t, err)
+
+		runDir := t.TempDir()
+		runDirInfo, err := os.Stat(runDir)
+		testastic.RequireNoError(t, err)
+
+		// when: building with WithWorkDir and running both without and with per-run WithWorkDir
+		binary := buildhelper.Build(t, "./testcli", testastic.WithWorkDir(buildDir))
+		buildResult := binary.Run(t, "cwd")
+		runResult := binary.RunWithOptions(t, []string{"cwd"}, testastic.WithWorkDir(runDir))
+
+		// then: the build work dir is used by default and explicit per-run WithWorkDir overrides it
+		testastic.Equal(t, 0, buildResult.ExitCode)
+		testastic.Equal(t, 0, runResult.ExitCode)
+
+		buildActualInfo, err := os.Stat(buildResult.Stdout)
+		testastic.RequireNoError(t, err)
+		testastic.True(t, os.SameFile(buildDirInfo, buildActualInfo))
+
+		runActualInfo, err := os.Stat(runResult.Stdout)
+		testastic.RequireNoError(t, err)
+		testastic.True(t, os.SameFile(runDirInfo, runActualInfo))
 	})
 }
 
@@ -113,7 +184,7 @@ func TestBinaryRun(t *testing.T) {
 		testastic.Equal(t, "also-set", second.Stdout)
 	})
 
-	t.Run("uses the build work dir by default", func(t *testing.T) {
+	t.Run("uses the active process working directory by default", func(t *testing.T) {
 		// given: a CLI command that prints its working directory
 		repoRoot, err := os.Getwd()
 		testastic.NoError(t, err)
@@ -121,9 +192,48 @@ func TestBinaryRun(t *testing.T) {
 		// when: running without an explicit work dir override
 		result := testCLI.Run(t, "cwd")
 
-		// then: the command runs from the same default directory used at build time
+		// then: the command runs in the active process working directory
 		testastic.Equal(t, 0, result.ExitCode)
 		testastic.Equal(t, repoRoot, result.Stdout)
+	})
+
+	t.Run("honors t.Chdir when WithWorkDir is omitted", func(t *testing.T) {
+		// given: a temporary directory set as the active process working directory via t.Chdir
+		tempDir := t.TempDir()
+		tempDirInfo, err := os.Stat(tempDir)
+		testastic.RequireNoError(t, err)
+
+		t.Chdir(tempDir)
+
+		// when: running the binary without WithWorkDir
+		result := testCLI.Run(t, "cwd")
+
+		// then: the subprocess runs inside the temp directory
+		testastic.Equal(t, 0, result.ExitCode)
+
+		actualDirInfo, err := os.Stat(result.Stdout)
+		testastic.RequireNoError(t, err)
+		testastic.True(t, os.SameFile(tempDirInfo, actualDirInfo))
+	})
+
+	t.Run("NewBinary honors t.Chdir when wrapped from another package", func(t *testing.T) {
+		// given: a pre-built binary wrapped by a helper package and a temp directory set via t.Chdir
+		binary := buildhelper.NewBinary(testCLI.Path())
+		tempDir := t.TempDir()
+		tempDirInfo, err := os.Stat(tempDir)
+		testastic.RequireNoError(t, err)
+
+		t.Chdir(tempDir)
+
+		// when: running the wrapped binary without WithWorkDir
+		result := binary.Run(t, "cwd")
+
+		// then: the subprocess runs inside the active temp directory
+		testastic.Equal(t, 0, result.ExitCode)
+
+		actualDirInfo, err := os.Stat(result.Stdout)
+		testastic.RequireNoError(t, err)
+		testastic.True(t, os.SameFile(tempDirInfo, actualDirInfo))
 	})
 
 	t.Run("empty WithWorkDir falls back to the binary build work dir", func(t *testing.T) {

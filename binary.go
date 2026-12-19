@@ -59,10 +59,6 @@ func BuildBinary(tb testing.TB, importPath string, opts ...BuildOption) *Binary 
 	cfg := newBuildConfig(opts)
 	cfg.importPath = importPath
 
-	if cfg.workDir == "" {
-		cfg.workDir = defaultWorkDir()
-	}
-
 	validateBuildConfig(tb, cfg)
 
 	outputPath := filepath.Join(tb.TempDir(), binaryOutputName("binary"))
@@ -83,10 +79,6 @@ func BuildBinary(tb testing.TB, importPath string, opts ...BuildOption) *Binary 
 func BuildBinaryMain(m *testing.M, importPath string, opts ...BuildOption) *Binary {
 	cfg := newBuildConfig(opts)
 	cfg.importPath = importPath
-
-	if cfg.workDir == "" {
-		cfg.workDir = defaultWorkDir()
-	}
 
 	err := validateBuildConfigError(cfg)
 	if err != nil {
@@ -115,7 +107,7 @@ func BuildBinaryMain(m *testing.M, importPath string, opts ...BuildOption) *Bina
 
 // NewBinary returns a reusable handle for a pre-built binary path.
 func NewBinary(binaryPath string) *Binary {
-	return &Binary{path: binaryPath, workDir: defaultWorkDir()}
+	return &Binary{path: binaryPath}
 }
 
 // Path returns the filesystem path to the binary.
@@ -166,10 +158,6 @@ func (b *Binary) Start(
 
 	if cfg.workDir == "" {
 		cfg.workDir = b.workDir
-	}
-
-	if cfg.workDir == "" {
-		cfg.workDir = defaultWorkDir()
 	}
 
 	return startProcess(testingContext(tb), tb, cfg)

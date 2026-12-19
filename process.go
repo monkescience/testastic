@@ -251,8 +251,7 @@ func WithBuildArgs(args ...string) BuildOption {
 
 // WithWorkDir sets the working directory for [BuildBinary],
 // [BuildBinaryMain], [Binary.Start], and [Binary.RunWithOptions].
-// Default: the directory containing the test file (detected via
-// runtime.Caller).
+// Default: the active process working directory.
 func WithWorkDir(dir string) WorkDirOption {
 	return workDirOption{dir: dir}
 }
@@ -294,38 +293,6 @@ func newBuildConfig(opts []BuildOption) *buildConfig {
 	}
 
 	return cfg
-}
-
-// defaultWorkDir returns the directory of the file that called the public
-// function which called defaultWorkDir. The caller depth of 2 is correct
-// because every call site follows the pattern: user code → public API
-// (BuildBinary, NewBinary, Binary.Start, etc.) → defaultWorkDir.
-// If a new internal wrapper is added between the public API and this function,
-// the depth must be adjusted or the caller should resolve the directory at the
-// public boundary and pass it explicitly.
-func defaultWorkDir() string {
-	const callerDepth = 2
-
-	_, file, _, ok := runtime.Caller(callerDepth)
-	if !ok {
-		return ""
-	}
-
-	return resolveWorkDir(file)
-}
-
-func resolveWorkDir(callerFile string) string {
-	dir := filepath.Dir(callerFile)
-	if !filepath.IsAbs(dir) {
-		return ""
-	}
-
-	info, err := os.Stat(dir)
-	if err != nil || !info.IsDir() {
-		return ""
-	}
-
-	return dir
 }
 
 func startProcess(ctx context.Context, tb testing.TB, cfg *processConfig) *Process {

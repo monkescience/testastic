@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/monkescience/testastic"
+	"github.com/monkescience/testastic/testdata/buildhelper"
 )
 
 // processMockT implements testing.TB for process tests.
@@ -551,6 +552,105 @@ func TestBinaryStart(t *testing.T) {
 		// then: the process runs in the configured working directory
 		testastic.Equal(t, http.StatusOK, resp.StatusCode)
 		testastic.HasSuffix(t, string(body), string(filepath.Separator)+"testdata")
+	})
+
+	t.Run("honors t.Chdir when WithWorkDir is omitted", func(t *testing.T) {
+		// given: a service binary built without WithWorkDir and a temp directory set via t.Chdir
+		port := nextPort()
+		binary := testastic.BuildBinary(t, "./testdata/testservice")
+		tempDir := t.TempDir()
+		tempDirInfo, err := os.Stat(tempDir)
+		testastic.RequireNoError(t, err)
+
+		t.Chdir(tempDir)
+
+		// when: starting the process without WithWorkDir and querying its working directory
+		proc := binary.Start(t,
+			testastic.HTTPCheck(port, "/health"),
+			testastic.WithPort(port),
+			testastic.WithEnv(fmt.Sprintf("PORT=%d", port)),
+			testastic.WithReadyTimeout(10*time.Second),
+		)
+
+		resp := doGet(t, proc.URL()+"/cwd")
+		defer resp.Body.Close() //nolint:errcheck // test cleanup
+
+		body, err := io.ReadAll(resp.Body)
+		testastic.RequireNoError(t, err)
+
+		// then: the process runs in the active temp directory
+		testastic.Equal(t, http.StatusOK, resp.StatusCode)
+
+		actualDirInfo, err := os.Stat(string(body))
+		testastic.RequireNoError(t, err)
+		testastic.True(t, os.SameFile(tempDirInfo, actualDirInfo))
+	})
+
+	t.Run("NewBinary honors t.Chdir when wrapped from another package", func(t *testing.T) {
+		// given: a pre-built service binary wrapped from a helper package and a temp dir set via t.Chdir
+		port := nextPort()
+		built := testastic.BuildBinary(t, "./testdata/testservice")
+		binary := buildhelper.NewBinary(built.Path())
+		tempDir := t.TempDir()
+		tempDirInfo, err := os.Stat(tempDir)
+		testastic.RequireNoError(t, err)
+
+		t.Chdir(tempDir)
+
+		// when: starting the wrapped binary without WithWorkDir
+		proc := binary.Start(t,
+			testastic.HTTPCheck(port, "/health"),
+			testastic.WithPort(port),
+			testastic.WithEnv(fmt.Sprintf("PORT=%d", port)),
+			testastic.WithReadyTimeout(10*time.Second),
+		)
+
+		resp := doGet(t, proc.URL()+"/cwd")
+		defer resp.Body.Close() //nolint:errcheck // test cleanup
+
+		body, err := io.ReadAll(resp.Body)
+		testastic.RequireNoError(t, err)
+
+		// then: the process runs in the active temp directory
+		testastic.Equal(t, http.StatusOK, resp.StatusCode)
+
+		actualDirInfo, err := os.Stat(string(body))
+		testastic.RequireNoError(t, err)
+		testastic.True(t, os.SameFile(tempDirInfo, actualDirInfo))
+	})
+
+	t.Run("explicit WithWorkDir overrides t.Chdir", func(t *testing.T) {
+		// given: a service binary with distinct t.Chdir and explicit WithWorkDir directories
+		port := nextPort()
+		binary := testastic.BuildBinary(t, "./testdata/testservice")
+		chdirDir := t.TempDir()
+		customDir := t.TempDir()
+		customDirInfo, err := os.Stat(customDir)
+		testastic.RequireNoError(t, err)
+
+		t.Chdir(chdirDir)
+
+		// when: starting the process with an explicit WithWorkDir override
+		proc := binary.Start(t,
+			testastic.HTTPCheck(port, "/health"),
+			testastic.WithPort(port),
+			testastic.WithEnv(fmt.Sprintf("PORT=%d", port)),
+			testastic.WithWorkDir(customDir),
+			testastic.WithReadyTimeout(10*time.Second),
+		)
+
+		resp := doGet(t, proc.URL()+"/cwd")
+		defer resp.Body.Close() //nolint:errcheck // test cleanup
+
+		body, err := io.ReadAll(resp.Body)
+		testastic.RequireNoError(t, err)
+
+		// then: the process runs in the explicit WithWorkDir directory
+		testastic.Equal(t, http.StatusOK, resp.StatusCode)
+
+		actualDirInfo, err := os.Stat(string(body))
+		testastic.RequireNoError(t, err)
+		testastic.True(t, os.SameFile(customDirInfo, actualDirInfo))
 	})
 
 	t.Run("pre-cancelled context", func(t *testing.T) {
