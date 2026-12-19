@@ -2,7 +2,7 @@ package testastic
 
 import (
 	"os"
-	"sync"
+	"strings"
 
 	"golang.org/x/term"
 )
@@ -14,24 +14,25 @@ const (
 	colorReset = "\033[0m"
 )
 
-// useColors reports whether colored output should be used. Precedence: NO_COLOR
-// disables, then FORCE_COLOR forces on, then CI disables, then a "dumb" TERM
-// disables, otherwise color is enabled only when stderr is a terminal (diff
-// output is written on the stderr side of the test log).
-// The result is detected once on first call and cached for the process lifetime.
-var useColors = sync.OnceValue(detectColors)
-
+// detectColors reports whether colored output should be used. Precedence:
+// NO_COLOR disables, then FORCE_COLOR enables, then CI disables, then
+// TERM=dumb disables, otherwise color is enabled only when stdout is a
+// terminal (matching where go test writes test output).
 func detectColors() bool {
-	// Check NO_COLOR (https://no-color.org/)
+	return detectColorsWith(isStdoutTerminal)
+}
+
+func detectColorsWith(isTerminal func() bool) bool {
+	// Check NO_COLOR (https://no-color.org/).
 	if os.Getenv("NO_COLOR") != "" {
 		return false
 	}
 
-	if os.Getenv("FORCE_COLOR") != "" {
+	if isTruthyEnv(os.Getenv("FORCE_COLOR")) {
 		return true
 	}
 
-	if os.Getenv("CI") != "" {
+	if isTruthyEnv(os.Getenv("CI")) {
 		return false
 	}
 
@@ -39,7 +40,15 @@ func detectColors() bool {
 		return false
 	}
 
-	fd, ok := stderrFD()
+	return isTerminal()
+}
+
+func isTruthyEnv(val string) bool {
+	return val != "" && val != "0" && !strings.EqualFold(val, "false")
+}
+
+func isStdoutTerminal() bool {
+	fd, ok := stdoutFD()
 	if !ok {
 		return false
 	}
@@ -47,8 +56,8 @@ func detectColors() bool {
 	return term.IsTerminal(fd)
 }
 
-func stderrFD() (int, bool) {
-	fd := os.Stderr.Fd()
+func stdoutFD() (int, bool) {
+	fd := os.Stdout.Fd()
 	if fd > uintptr(^uint(0)>>1) {
 		return 0, false
 	}
@@ -57,7 +66,7 @@ func stderrFD() (int, bool) {
 }
 
 func colorize(text, color string) string {
-	if !useColors() {
+	if !detectColors() {
 		return text
 	}
 
