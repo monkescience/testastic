@@ -17,9 +17,12 @@ func TestAssertYAML(t *testing.T) {
 
 		// given: an expected stream containing two YAML documents
 		expectedFile := filepath.Join(t.TempDir(), "expected.yaml")
+
 		err := os.WriteFile(expectedFile,
 			[]byte("name: first\n---\nname: second\nitems:\n  - a\n  - b\n"), 0o600)
-		testastic.NoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to write expected file: %v", err)
+		}
 
 		mt := &mockT{}
 
@@ -37,8 +40,11 @@ func TestAssertYAML(t *testing.T) {
 
 		// given: an expected stream with an empty document before a later document
 		expectedFile := filepath.Join(t.TempDir(), "expected.yaml")
+
 		err := os.WriteFile(expectedFile, []byte("a: 1\n---\n---\nb: 2\n"), 0o600)
-		testastic.NoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to write expected file: %v", err)
+		}
 
 		mt := &mockT{}
 
@@ -60,8 +66,11 @@ func TestAssertYAML(t *testing.T) {
 
 		// given: an expected stream containing two explicit empty documents
 		expectedFile := filepath.Join(t.TempDir(), "expected.yaml")
+
 		err := os.WriteFile(expectedFile, []byte("---\n---\n"), 0o600)
-		testastic.NoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to write expected file: %v", err)
+		}
 
 		mt := &mockT{}
 
@@ -79,9 +88,12 @@ func TestAssertYAML(t *testing.T) {
 
 		// given: a block scalar containing a line that resembles a document marker
 		expectedFile := filepath.Join(t.TempDir(), "expected.yaml")
+
 		err := os.WriteFile(expectedFile,
 			[]byte("value: |\n  before\n  ---\n  after\n---\nname: second\n"), 0o600)
-		testastic.NoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to write expected file: %v", err)
+		}
 
 		mt := &mockT{}
 
@@ -100,8 +112,11 @@ func TestAssertYAML(t *testing.T) {
 
 		// given: an expected stream containing one YAML document
 		expectedFile := filepath.Join(t.TempDir(), "expected.yaml")
+
 		err := os.WriteFile(expectedFile, []byte("name: first\n"), 0o600)
-		testastic.NoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to write expected file: %v", err)
+		}
 
 		mt := &mockT{}
 
@@ -123,8 +138,11 @@ func TestAssertYAML(t *testing.T) {
 
 		// given: an expected stream containing two YAML documents
 		expectedFile := filepath.Join(t.TempDir(), "expected.yaml")
+
 		err := os.WriteFile(expectedFile, []byte("name: first\n---\nname: missing\n"), 0o600)
-		testastic.NoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to write expected file: %v", err)
+		}
 
 		mt := &mockT{}
 
@@ -146,8 +164,11 @@ func TestAssertYAML(t *testing.T) {
 
 		// given: an expected stream containing two YAML documents
 		expectedFile := filepath.Join(t.TempDir(), "expected.yaml")
+
 		err := os.WriteFile(expectedFile, []byte("name: first\n---\nstatus: expected\n"), 0o600)
-		testastic.NoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to write expected file: %v", err)
+		}
 
 		mt := &mockT{}
 
@@ -171,8 +192,11 @@ func TestAssertYAML(t *testing.T) {
 
 		// given: a matcher in the second document of an expected stream
 		expectedFile := filepath.Join(t.TempDir(), "expected.yaml")
+
 		err := os.WriteFile(expectedFile, []byte("name: first\n---\nname: {{anyString}}\n"), 0o600)
-		testastic.NoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to write expected file: %v", err)
+		}
 
 		mt := &mockT{}
 
@@ -190,9 +214,12 @@ func TestAssertYAML(t *testing.T) {
 
 		// given: two documents with arrays whose element order may vary
 		expectedFile := filepath.Join(t.TempDir(), "expected.yaml")
+
 		err := os.WriteFile(expectedFile,
 			[]byte("kind: first\nitems: [a, b]\n---\nkind: second\nitems: [c, d]\n"), 0o600)
-		testastic.NoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to write expected file: %v", err)
+		}
 
 		mt := &mockT{}
 
@@ -213,9 +240,12 @@ func TestAssertYAML(t *testing.T) {
 
 		// given: two documents with the same root-level array path
 		expectedFile := filepath.Join(t.TempDir(), "expected.yaml")
+
 		err := os.WriteFile(expectedFile,
 			[]byte("items: [a, b]\n---\nitems: [c, d]\n"), 0o600)
-		testastic.NoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to write expected file: %v", err)
+		}
 
 		mt := &mockT{}
 
@@ -236,9 +266,12 @@ func TestAssertYAML(t *testing.T) {
 
 		// given: two root arrays containing nested arrays at the same path
 		expectedFile := filepath.Join(t.TempDir(), "expected.yaml")
+
 		err := os.WriteFile(expectedFile,
 			[]byte("- roles: [admin, user]\n---\n- roles: [viewer, editor]\n"), 0o600)
-		testastic.NoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to write expected file: %v", err)
+		}
 
 		mt := &mockT{}
 
@@ -259,9 +292,12 @@ func TestAssertYAML(t *testing.T) {
 
 		// given: reordered arrays and an unrelated mismatch in a two-document stream
 		expectedFile := filepath.Join(t.TempDir(), "expected.yaml")
+
 		err := os.WriteFile(expectedFile,
 			[]byte("items: [a, b]\nstatus: expected\n---\nitems: [c, d]\nstatus: same\n"), 0o600)
-		testastic.NoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to write expected file: %v", err)
+		}
 
 		mt := &mockT{}
 
@@ -287,9 +323,12 @@ func TestAssertYAML(t *testing.T) {
 
 		// given: two documents with a changing field at the same root-relative path
 		expectedFile := filepath.Join(t.TempDir(), "expected.yaml")
+
 		err := os.WriteFile(expectedFile,
 			[]byte("metadata:\n  revision: first\n---\nmetadata:\n  revision: second\n"), 0o600)
-		testastic.NoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to write expected file: %v", err)
+		}
 
 		mt := &mockT{}
 
@@ -366,8 +405,11 @@ data:
 
 		// given: expected YAML containing a literal value in the matcher namespace
 		expectedFile := filepath.Join(t.TempDir(), "expected.yaml")
+
 		err := os.WriteFile(expectedFile, []byte("value: __TESTASTIC_YAML_MATCHER_literal\n"), 0o600)
-		testastic.NoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to write expected file: %v", err)
+		}
 
 		mt := &mockT{}
 
@@ -385,9 +427,12 @@ data:
 
 		// given: a literal matching the first generated placeholder and a real matcher
 		expectedFile := filepath.Join(t.TempDir(), "expected.yaml")
+
 		err := os.WriteFile(expectedFile,
 			[]byte("literal: __TESTASTIC_YAML_MATCHER_0__\ndynamic: {{anyString}}\n"), 0o600)
-		testastic.NoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to write expected file: %v", err)
+		}
 
 		mt := &mockT{}
 
@@ -403,14 +448,20 @@ data:
 	t.Run("whitespace-only matcher directive is fatal", func(t *testing.T) {
 		t.Parallel()
 
+		// given: an expected YAML file with a whitespace-only matcher directive
 		expectedFile := filepath.Join(t.TempDir(), "expected.yaml")
+
 		err := os.WriteFile(expectedFile, []byte("value: {{ }}\n"), 0o600)
-		testastic.NoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to write expected file: %v", err)
+		}
 
 		mt := &mockT{}
 
+		// when: asserting against the expected file
 		testastic.AssertYAML(mt, expectedFile, "value: anything\n")
 
+		// then: the invalid directive fails fatally
 		if !mt.fatal {
 			t.Errorf("expected whitespace-only directive to be fatal, got: %s", mt.message)
 		}
@@ -533,8 +584,11 @@ data:
 
 		// given: adjacent negative integers above float64's exact integer range
 		expectedFile := filepath.Join(t.TempDir(), "expected.yaml")
+
 		err := os.WriteFile(expectedFile, []byte("id: -9007199254740992\n"), 0o600)
-		testastic.NoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to write expected file: %v", err)
+		}
 
 		mt := &mockT{}
 
@@ -724,7 +778,9 @@ data:
 		}
 
 		content, err := os.ReadFile(expectedFile)
-		testastic.NoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to read expected file: %v", err)
+		}
 
 		if !strings.Contains(string(content), "name: first") ||
 			!strings.Contains(string(content), "name: second") ||
@@ -876,8 +932,11 @@ func TestAssertYAML_UpdatePreservesMatchersAcrossDocuments(t *testing.T) {
 	// given: matchers in both documents of an expected stream
 	expectedFile := filepath.Join(t.TempDir(), "expected.yaml")
 	expected := "name: {{anyString}}\nversion: old\n---\nname: {{anyString}}\nreplicas: 1\n"
+
 	err := os.WriteFile(expectedFile, []byte(expected), 0o644)
-	testastic.NoError(t, err)
+	if err != nil {
+		t.Fatalf("failed to write expected file: %v", err)
+	}
 
 	actual := "name: config\nversion: new\n---\nname: deployment\nreplicas: 2\n"
 	mt := &mockT{}
@@ -891,7 +950,9 @@ func TestAssertYAML_UpdatePreservesMatchersAcrossDocuments(t *testing.T) {
 	}
 
 	content, readErr := os.ReadFile(expectedFile)
-	testastic.NoError(t, readErr)
+	if readErr != nil {
+		t.Fatalf("failed to read updated expected file: %v", readErr)
+	}
 
 	if strings.Count(string(content), "{{anyString}}") != 2 ||
 		strings.Count(string(content), "---") != 1 ||
@@ -914,8 +975,11 @@ func TestAssertYAML_UpdatePreservesMatchersInUnorderedArraysAcrossDocuments(t *t
 	// given: a matcher in an unordered array in the second document
 	expectedFile := filepath.Join(t.TempDir(), "expected.yaml")
 	expected := "kind: first\n---\nitems: [a, {{anyInt}}]\nstatus: old\n"
+
 	err := os.WriteFile(expectedFile, []byte(expected), 0o644)
-	testastic.NoError(t, err)
+	if err != nil {
+		t.Fatalf("failed to write expected file: %v", err)
+	}
 
 	actual := "kind: first\n---\nitems: [1, a]\nstatus: new\n"
 	mt := &mockT{}
@@ -930,7 +994,9 @@ func TestAssertYAML_UpdatePreservesMatchersInUnorderedArraysAcrossDocuments(t *t
 	}
 
 	content, readErr := os.ReadFile(expectedFile)
-	testastic.NoError(t, readErr)
+	if readErr != nil {
+		t.Fatalf("failed to read updated expected file: %v", readErr)
+	}
 
 	if !strings.Contains(string(content), "{{anyInt}}") || !strings.Contains(string(content), "- a") {
 		t.Errorf("expected the matcher and literal array value to be preserved, got:\n%s", content)

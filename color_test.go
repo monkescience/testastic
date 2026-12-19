@@ -160,7 +160,9 @@ func TestDetectColors(t *testing.T) {
 			got := detectColorsWith(func() bool { return tc.terminal })
 
 			// then: detection matches the expected precedence and falsy handling
-			Equal(t, tc.want, got)
+			if got != tc.want {
+				t.Errorf("got detectColorsWith=%v, want %v", got, tc.want)
+			}
 		})
 	}
 
@@ -169,7 +171,9 @@ func TestDetectColors(t *testing.T) {
 		clearColorEnv(t)
 
 		r, w, err := os.Pipe()
-		RequireNoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to create pipe: %v", err)
+		}
 
 		t.Cleanup(func() {
 			_ = r.Close()
@@ -188,10 +192,21 @@ func TestDetectColors(t *testing.T) {
 		got := detectColors()
 
 		// then: stdoutFD inspects os.Stdout rather than os.Stderr and disables color for the pipe
-		RequireTrue(t, ok)
-		Equal(t, int(w.Fd()), fd)
-		NotEqual(t, int(os.Stderr.Fd()), fd)
-		False(t, got)
+		if !ok {
+			t.Fatal("expected stdoutFD to report valid fd")
+		}
+
+		if fd != int(w.Fd()) {
+			t.Errorf("got fd %d, want %d", fd, int(w.Fd()))
+		}
+
+		if fd == int(os.Stderr.Fd()) {
+			t.Errorf("expected stdout fd %d to differ from stderr fd %d", fd, int(os.Stderr.Fd()))
+		}
+
+		if got {
+			t.Error("expected detectColors to be false for pipe stdout")
+		}
 	})
 
 	t.Run("stdoutFD handles closed stdout descriptor safely", func(t *testing.T) {
@@ -199,9 +214,19 @@ func TestDetectColors(t *testing.T) {
 		clearColorEnv(t)
 
 		r, w, err := os.Pipe()
-		RequireNoError(t, err)
-		RequireNoError(t, r.Close())
-		RequireNoError(t, w.Close())
+		if err != nil {
+			t.Fatalf("failed to create pipe: %v", err)
+		}
+
+		err = r.Close()
+		if err != nil {
+			t.Fatalf("failed to close read pipe: %v", err)
+		}
+
+		err = w.Close()
+		if err != nil {
+			t.Fatalf("failed to close write pipe: %v", err)
+		}
 
 		origStdout := os.Stdout
 		os.Stdout = w
@@ -215,9 +240,17 @@ func TestDetectColors(t *testing.T) {
 		got := detectColors()
 
 		// then: stdoutFD reports invalid and color detection disables colors safely
-		False(t, ok)
-		Equal(t, 0, fd)
-		False(t, got)
+		if ok {
+			t.Error("expected stdoutFD to report invalid fd")
+		}
+
+		if fd != 0 {
+			t.Errorf("got fd %d, want 0", fd)
+		}
+
+		if got {
+			t.Error("expected detectColors to be false for closed stdout")
+		}
 	})
 }
 
@@ -231,7 +264,9 @@ func TestColorize(t *testing.T) {
 		result := colorize("hello", colorRed)
 
 		// then: returns plain text without ANSI escapes
-		Equal(t, "hello", result)
+		if result != "hello" {
+			t.Errorf("got %q, want %q", result, "hello")
+		}
 	})
 
 	t.Run("with colors enabled via FORCE_COLOR", func(t *testing.T) {
@@ -243,7 +278,10 @@ func TestColorize(t *testing.T) {
 		result := colorize("hello", colorRed)
 
 		// then: returns text wrapped in ANSI codes
-		Equal(t, colorRed+"hello"+colorReset, result)
+		want := colorRed + "hello" + colorReset
+		if result != want {
+			t.Errorf("got %q, want %q", result, want)
+		}
 	})
 
 	t.Run("red helper", func(t *testing.T) {
@@ -255,7 +293,10 @@ func TestColorize(t *testing.T) {
 		result := red("error")
 
 		// then: wrapped in red ANSI codes
-		Equal(t, colorRed+"error"+colorReset, result)
+		want := colorRed + "error" + colorReset
+		if result != want {
+			t.Errorf("got %q, want %q", result, want)
+		}
 	})
 
 	t.Run("green helper", func(t *testing.T) {
@@ -267,7 +308,10 @@ func TestColorize(t *testing.T) {
 		result := green("success")
 
 		// then: wrapped in green ANSI codes
-		Equal(t, colorGreen+"success"+colorReset, result)
+		want := colorGreen + "success" + colorReset
+		if result != want {
+			t.Errorf("got %q, want %q", result, want)
+		}
 	})
 
 	t.Run("sequential env toggles update colorize output immediately", func(t *testing.T) {
@@ -279,7 +323,10 @@ func TestColorize(t *testing.T) {
 		first := colorize("hello", colorRed)
 
 		// then: output includes ANSI codes
-		Equal(t, colorRed+"hello"+colorReset, first)
+		wantColored := colorRed + "hello" + colorReset
+		if first != wantColored {
+			t.Errorf("got %q, want %q", first, wantColored)
+		}
 
 		// when: NO_COLOR is set in the same test
 		t.Setenv("NO_COLOR", "1")
@@ -287,7 +334,9 @@ func TestColorize(t *testing.T) {
 		second := colorize("hello", colorRed)
 
 		// then: output immediately switches to plain text
-		Equal(t, "hello", second)
+		if second != "hello" {
+			t.Errorf("got %q, want %q", second, "hello")
+		}
 
 		// when: NO_COLOR is cleared while FORCE_COLOR remains enabled
 		t.Setenv("NO_COLOR", "")
@@ -295,6 +344,8 @@ func TestColorize(t *testing.T) {
 		third := colorize("hello", colorRed)
 
 		// then: output immediately re-enables ANSI codes
-		Equal(t, colorRed+"hello"+colorReset, third)
+		if third != wantColored {
+			t.Errorf("got %q, want %q", third, wantColored)
+		}
 	})
 }

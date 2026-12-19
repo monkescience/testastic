@@ -12,7 +12,11 @@ func writeNumericExpected(t *testing.T, name, content string) string {
 	t.Helper()
 
 	path := filepath.Join(t.TempDir(), name)
-	testastic.RequireNoError(t, os.WriteFile(path, []byte(content), 0o600))
+
+	err := os.WriteFile(path, []byte(content), 0o600)
+	if err != nil {
+		t.Fatalf("failed to write expected file: %v", err)
+	}
 
 	return path
 }
@@ -107,8 +111,13 @@ func TestAssertJSON_BoundedNumericComparison(t *testing.T) {
 				testastic.AssertJSON(mt, expectedFile, tc.actual)
 
 				// then: the assertion outcome matches the scenario expectation without fatal parse errors
-				testastic.False(t, mt.fatal)
-				testastic.Equal(t, tc.wantFail, mt.failed)
+				if mt.fatal {
+					t.Errorf("unexpected fatal error: %s", mt.message)
+				}
+
+				if mt.failed != tc.wantFail {
+					t.Errorf("got failed=%v, want %v (message: %s)", mt.failed, tc.wantFail, mt.message)
+				}
 			})
 		}
 	})
@@ -186,8 +195,13 @@ func TestAssertJSON_BoundedNumericComparison(t *testing.T) {
 				testastic.AssertJSON(mt, expectedFile, tc.actual)
 
 				// then: the matcher succeeds or fails as expected without fatal parse errors
-				testastic.False(t, mt.fatal)
-				testastic.Equal(t, tc.wantFail, mt.failed)
+				if mt.fatal {
+					t.Errorf("unexpected fatal error: %s", mt.message)
+				}
+
+				if mt.failed != tc.wantFail {
+					t.Errorf("got failed=%v, want %v (message: %s)", mt.failed, tc.wantFail, mt.message)
+				}
 			})
 		}
 	})
@@ -226,8 +240,13 @@ func TestAssertJSON_BoundedNumericComparison(t *testing.T) {
 				testastic.AssertJSON(mt, expectedFile, tc.actual, testastic.IgnoreArrayOrder())
 
 				// then: the unordered comparison matches the expected outcome without fatal parse errors
-				testastic.False(t, mt.fatal)
-				testastic.Equal(t, tc.wantFail, mt.failed)
+				if mt.fatal {
+					t.Errorf("unexpected fatal error: %s", mt.message)
+				}
+
+				if mt.failed != tc.wantFail {
+					t.Errorf("got failed=%v, want %v (message: %s)", mt.failed, tc.wantFail, mt.message)
+				}
 			})
 		}
 	})
@@ -308,8 +327,13 @@ func TestAssertYAML_BoundedNumericComparison(t *testing.T) {
 				testastic.AssertYAML(mt, expectedFile, tc.actual)
 
 				// then: the assertion outcome matches the scenario expectation without fatal parse errors
-				testastic.False(t, mt.fatal)
-				testastic.Equal(t, tc.wantFail, mt.failed)
+				if mt.fatal {
+					t.Errorf("unexpected fatal error: %s", mt.message)
+				}
+
+				if mt.failed != tc.wantFail {
+					t.Errorf("got failed=%v, want %v (message: %s)", mt.failed, tc.wantFail, mt.message)
+				}
 			})
 		}
 	})
@@ -388,8 +412,13 @@ func TestAssertYAML_BoundedNumericComparison(t *testing.T) {
 				testastic.AssertYAML(mt, expectedFile, tc.actual, opts...)
 
 				// then: the assertion outcome matches the scenario expectation without fatal parse errors
-				testastic.False(t, mt.fatal)
-				testastic.Equal(t, tc.wantFail, mt.failed)
+				if mt.fatal {
+					t.Errorf("unexpected fatal error: %s", mt.message)
+				}
+
+				if mt.failed != tc.wantFail {
+					t.Errorf("got failed=%v, want %v (message: %s)", mt.failed, tc.wantFail, mt.message)
+				}
 			})
 		}
 	})

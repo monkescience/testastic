@@ -42,8 +42,13 @@ func TestHarnessCollectsBinaryCoverage(t *testing.T) {
 	result := harnessBinary.Run(t, "stdout", "coverage")
 
 	// then: the command succeeds
-	testastic.Equal(t, 0, result.ExitCode)
-	testastic.Equal(t, "coverage", result.Stdout)
+	if result.ExitCode != 0 {
+		t.Errorf("got exit code %d, want 0", result.ExitCode)
+	}
+
+	if result.Stdout != "coverage" {
+		t.Errorf("got stdout %q, want %q", result.Stdout, "coverage")
+	}
 }
 
 func TestHarnessWithCoverDirBypassesSharedCollector(t *testing.T) {
@@ -59,10 +64,21 @@ func TestHarnessWithCoverDirBypassesSharedCollector(t *testing.T) {
 	)
 
 	// then: the run succeeds and reports the explicit coverage directory
-	testastic.Equal(t, 0, result.ExitCode)
-	testastic.Equal(t, "isolated", result.Stdout)
-	testastic.Equal(t, "", result.Stderr)
-	testastic.Equal(t, customDir, result.CoverDir)
+	if result.ExitCode != 0 {
+		t.Errorf("got exit code %d, want 0", result.ExitCode)
+	}
+
+	if result.Stdout != "isolated" {
+		t.Errorf("got stdout %q, want %q", result.Stdout, "isolated")
+	}
+
+	if result.Stderr != "" {
+		t.Errorf("expected empty stderr, got %q", result.Stderr)
+	}
+
+	if result.CoverDir != customDir {
+		t.Errorf("got CoverDir %q, want %q", result.CoverDir, customDir)
+	}
 }
 
 func TestHarnessWithCoverDirRoutesOnlyOverrideRun(t *testing.T) {
@@ -79,11 +95,31 @@ func TestHarnessWithCoverDirRoutesOnlyOverrideRun(t *testing.T) {
 	sharedResult := harnessBinary.Run(t, "stdout", "shared")
 
 	// then: the override run reports the custom directory while the default run uses a separate directory
-	testastic.Equal(t, 0, overrideResult.ExitCode)
-	testastic.Equal(t, "", overrideResult.Stderr)
-	testastic.Equal(t, customDir, overrideResult.CoverDir)
-	testastic.Equal(t, 0, sharedResult.ExitCode)
-	testastic.Equal(t, "shared", sharedResult.Stdout)
-	testastic.NotEqual(t, "", sharedResult.CoverDir)
-	testastic.NotEqual(t, customDir, sharedResult.CoverDir)
+	if overrideResult.ExitCode != 0 {
+		t.Errorf("got overrideResult exit code %d, want 0", overrideResult.ExitCode)
+	}
+
+	if overrideResult.Stderr != "" {
+		t.Errorf("expected empty overrideResult stderr, got %q", overrideResult.Stderr)
+	}
+
+	if overrideResult.CoverDir != customDir {
+		t.Errorf("got overrideResult.CoverDir %q, want %q", overrideResult.CoverDir, customDir)
+	}
+
+	if sharedResult.ExitCode != 0 {
+		t.Errorf("got sharedResult exit code %d, want 0", sharedResult.ExitCode)
+	}
+
+	if sharedResult.Stdout != "shared" {
+		t.Errorf("got sharedResult stdout %q, want %q", sharedResult.Stdout, "shared")
+	}
+
+	if sharedResult.CoverDir == "" {
+		t.Error("expected non-empty sharedResult.CoverDir")
+	}
+
+	if sharedResult.CoverDir == customDir {
+		t.Errorf("expected sharedResult.CoverDir %q to differ from customDir", sharedResult.CoverDir)
+	}
 }

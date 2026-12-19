@@ -235,9 +235,17 @@ func TestEventually(t *testing.T) {
 		)
 
 		// then: it fails fatally with an interval error and custom message
-		testastic.True(t, mt.fatal)
-		testastic.Contains(t, mt.message, "interval must not be negative")
-		testastic.Contains(t, mt.message, "bad interval")
+		if !mt.fatal {
+			t.Error("expected negative interval to fail fatally")
+		}
+
+		if !strings.Contains(mt.message, "interval must not be negative") {
+			t.Errorf("expected negative interval message, got:\n%s", mt.message)
+		}
+
+		if !strings.Contains(mt.message, "bad interval") {
+			t.Errorf("expected custom message in output, got:\n%s", mt.message)
+		}
 	})
 
 	t.Run("nil callback fails fatally", func(t *testing.T) {
@@ -263,8 +271,13 @@ func TestEventually(t *testing.T) {
 
 		// then: each fails fatally with a nil callback message
 		for _, mt := range []*mockT{mtCond, mtFalse, mtEqual, mtNil, mtNotNil, mtNoErr, mtErr} {
-			testastic.True(t, mt.fatal)
-			testastic.Contains(t, mt.message, "callback must not be nil")
+			if !mt.fatal {
+				t.Error("expected nil callback to fail fatally")
+			}
+
+			if !strings.Contains(mt.message, "callback must not be nil") {
+				t.Errorf("expected nil callback message, got:\n%s", mt.message)
+			}
 		}
 	})
 
@@ -287,10 +300,21 @@ func TestEventually(t *testing.T) {
 			testastic.WithInterval(10*time.Millisecond))
 
 		// then: matching assertions pass and timeout reports expected nil with the last non-nil value
-		testastic.True(t, mtNilFail.failed)
-		testastic.Contains(t, mtNilFail.message, "expected:")
-		testastic.Contains(t, mtNilFail.message, fmt.Sprintf("%v", &val))
-		testastic.NotContains(t, mtNilFail.message, "no check completed")
+		if !mtNilFail.failed {
+			t.Error("expected EventuallyNil to fail")
+		}
+
+		if !strings.Contains(mtNilFail.message, "expected:") {
+			t.Errorf("expected 'expected:' in message, got:\n%s", mtNilFail.message)
+		}
+
+		if !strings.Contains(mtNilFail.message, fmt.Sprintf("%v", &val)) {
+			t.Errorf("expected pointer %v in message, got:\n%s", &val, mtNilFail.message)
+		}
+
+		if strings.Contains(mtNilFail.message, "no check completed") {
+			t.Errorf("did not expect 'no check completed' in message, got:\n%s", mtNilFail.message)
+		}
 	})
 
 	t.Run("blocking first check reports incomplete check instead of zero value", func(t *testing.T) {
@@ -328,11 +352,25 @@ func TestEventually(t *testing.T) {
 		}, 20*time.Millisecond)
 
 		// then: each reports that no check completed rather than printing misleading zero values
-		testastic.Contains(t, mtEqual.message, "no check completed before timeout")
-		testastic.Contains(t, mtNoErr.message, "no check completed before timeout")
-		testastic.NotContains(t, mtNoErr.message, "last error: nil")
-		testastic.Contains(t, mtNil.message, "no check completed before timeout")
-		testastic.Contains(t, mtNotNil.message, "no check completed before timeout")
+		if !strings.Contains(mtEqual.message, "no check completed before timeout") {
+			t.Errorf("expected incomplete check message for EventuallyEqual, got:\n%s", mtEqual.message)
+		}
+
+		if !strings.Contains(mtNoErr.message, "no check completed before timeout") {
+			t.Errorf("expected incomplete check message for EventuallyNoError, got:\n%s", mtNoErr.message)
+		}
+
+		if strings.Contains(mtNoErr.message, "last error: nil") {
+			t.Errorf("did not expect 'last error: nil' in EventuallyNoError message, got:\n%s", mtNoErr.message)
+		}
+
+		if !strings.Contains(mtNil.message, "no check completed before timeout") {
+			t.Errorf("expected incomplete check message for EventuallyNil, got:\n%s", mtNil.message)
+		}
+
+		if !strings.Contains(mtNotNil.message, "no check completed before timeout") {
+			t.Errorf("expected incomplete check message for EventuallyNotNil, got:\n%s", mtNotNil.message)
+		}
 	})
 }
 
@@ -1024,9 +1062,17 @@ func TestEventually_TimeoutDiagnostics(t *testing.T) {
 				tc.run(mt, release)
 
 				// then: the failure reports that no check completed before timeout
-				testastic.True(t, mt.failed)
-				testastic.Equal(t, tc.wantFatal, mt.fatal)
-				testastic.Contains(t, mt.message, "\n    no check completed before timeout\n    timed out after")
+				if !mt.failed {
+					t.Error("expected eventual assertion to fail")
+				}
+
+				if mt.fatal != tc.wantFatal {
+					t.Errorf("got fatal=%v, want %v", mt.fatal, tc.wantFatal)
+				}
+
+				if !strings.Contains(mt.message, "\n    no check completed before timeout\n    timed out after") {
+					t.Errorf("expected incomplete check diagnostic, got:\n%s", mt.message)
+				}
 			})
 		}
 	})
@@ -1103,10 +1149,21 @@ func TestEventually_TimeoutDiagnostics(t *testing.T) {
 				tc.run(mt)
 
 				// then: the failure keeps the concise timeout output without the incomplete-check diagnostic
-				testastic.True(t, mt.failed)
-				testastic.Equal(t, tc.wantFatal, mt.fatal)
-				testastic.Contains(t, mt.message, "timed out after")
-				testastic.NotContains(t, mt.message, "no check completed before timeout")
+				if !mt.failed {
+					t.Error("expected eventual assertion to fail")
+				}
+
+				if mt.fatal != tc.wantFatal {
+					t.Errorf("got fatal=%v, want %v", mt.fatal, tc.wantFatal)
+				}
+
+				if !strings.Contains(mt.message, "timed out after") {
+					t.Errorf("expected timeout diagnostic, got:\n%s", mt.message)
+				}
+
+				if strings.Contains(mt.message, "no check completed before timeout") {
+					t.Errorf("did not expect incomplete check diagnostic, got:\n%s", mt.message)
+				}
 			})
 		}
 	})
@@ -1155,10 +1212,22 @@ func TestEventuallyNoError_ColorsLastErrorGreen(t *testing.T) {
 			tc.run(mt)
 
 			// then: the actual last error is wrapped in green ANSI escape codes rather than red
-			testastic.True(t, mt.failed)
-			testastic.Equal(t, tc.wantFatal, mt.fatal)
-			testastic.Contains(t, mt.message, "\n    last error: "+ansiGreen+"persistent error"+ansiReset)
-			testastic.NotContains(t, mt.message, ansiRed+"persistent error"+ansiReset)
+			if !mt.failed {
+				t.Error("expected eventual no-error assertion to fail")
+			}
+
+			if mt.fatal != tc.wantFatal {
+				t.Errorf("got fatal=%v, want %v", mt.fatal, tc.wantFatal)
+			}
+
+			wantGreen := "\n    last error: " + ansiGreen + "persistent error" + ansiReset
+			if !strings.Contains(mt.message, wantGreen) {
+				t.Errorf("expected green last error %q, got:\n%s", wantGreen, mt.message)
+			}
+
+			if strings.Contains(mt.message, ansiRed+"persistent error"+ansiReset) {
+				t.Errorf("did not expect red last error, got:\n%s", mt.message)
+			}
 		})
 	}
 }

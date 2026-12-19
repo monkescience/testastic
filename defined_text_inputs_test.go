@@ -140,10 +140,21 @@ func TestStringAssertions_DefinedStringAndByteInputs(t *testing.T) {
 				assertion.fail(failT, input.value)
 
 				// then: the passing call succeeds and the failing call reports a value mismatch
-				testastic.False(t, passT.failed, testastic.WithMessagef("unexpected failure: %s", passT.message))
-				testastic.True(t, failT.failed)
-				testastic.Equal(t, isRequire, failT.fatal)
-				testastic.NotContains(t, failT.message, "unsupported type")
+				if passT.failed {
+					t.Errorf("unexpected failure: %s", passT.message)
+				}
+
+				if !failT.failed {
+					t.Error("expected assertion to fail")
+				}
+
+				if failT.fatal != isRequire {
+					t.Errorf("got fatal=%v, want %v", failT.fatal, isRequire)
+				}
+
+				if strings.Contains(failT.message, "unsupported type") {
+					t.Errorf("unexpected unsupported type error:\n%s", failT.message)
+				}
 			})
 		}
 	}
@@ -162,9 +173,17 @@ func TestStringAssertions_DefinedStringAndByteInputs(t *testing.T) {
 		testastic.Contains(mt, empty, "x")
 
 		// then: matching checks pass and non-matching checks fail non-fatally
-		testastic.True(t, mt.failed)
-		testastic.False(t, mt.fatal)
-		testastic.NotContains(t, mt.message, "unsupported type")
+		if !mt.failed {
+			t.Error("expected Contains to fail")
+		}
+
+		if mt.fatal {
+			t.Error("expected Contains failure to be non-fatal")
+		}
+
+		if strings.Contains(mt.message, "unsupported type") {
+			t.Errorf("unexpected unsupported type error:\n%s", mt.message)
+		}
 	})
 }
 
@@ -176,7 +195,11 @@ func TestDocumentAssertions_DefinedStringAndByteInputs(t *testing.T) {
 
 		// given: an expected text file and defined string and byte-slice inputs
 		expectedFile := filepath.Join(t.TempDir(), "expected.txt")
-		testastic.RequireNoError(t, os.WriteFile(expectedFile, []byte("hello world\n"), 0o600))
+
+		err := os.WriteFile(expectedFile, []byte("hello world\n"), 0o600)
+		if err != nil {
+			t.Fatalf("failed to write expected file: %v", err)
+		}
 
 		cases := []struct {
 			name     string
@@ -215,12 +238,29 @@ func TestDocumentAssertions_DefinedStringAndByteInputs(t *testing.T) {
 				testastic.RequireFile(mtRequire, expectedFile, tc.mismatch)
 
 				// then: matching values pass and mismatches fail as content diffs
-				testastic.True(t, mtAssert.failed)
-				testastic.False(t, mtAssert.fatal)
-				testastic.NotContains(t, mtAssert.message, "unsupported")
-				testastic.True(t, mtRequire.failed)
-				testastic.True(t, mtRequire.fatal)
-				testastic.NotContains(t, mtRequire.message, "unsupported")
+				if !mtAssert.failed {
+					t.Error("expected AssertFile to fail")
+				}
+
+				if mtAssert.fatal {
+					t.Error("expected AssertFile failure to be non-fatal")
+				}
+
+				if strings.Contains(mtAssert.message, "unsupported") {
+					t.Errorf("unexpected unsupported error in AssertFile:\n%s", mtAssert.message)
+				}
+
+				if !mtRequire.failed {
+					t.Error("expected RequireFile to fail")
+				}
+
+				if !mtRequire.fatal {
+					t.Error("expected RequireFile failure to be fatal")
+				}
+
+				if strings.Contains(mtRequire.message, "unsupported") {
+					t.Errorf("unexpected unsupported error in RequireFile:\n%s", mtRequire.message)
+				}
 			})
 		}
 	})
@@ -230,7 +270,11 @@ func TestDocumentAssertions_DefinedStringAndByteInputs(t *testing.T) {
 
 		// given: an expected HTML file and defined string and byte-slice inputs
 		expectedFile := filepath.Join(t.TempDir(), "expected.html")
-		testastic.RequireNoError(t, os.WriteFile(expectedFile, []byte("<div><span>Hello</span></div>"), 0o600))
+
+		err := os.WriteFile(expectedFile, []byte("<div><span>Hello</span></div>"), 0o600)
+		if err != nil {
+			t.Fatalf("failed to write expected HTML: %v", err)
+		}
 
 		cases := []struct {
 			name     string
@@ -269,12 +313,29 @@ func TestDocumentAssertions_DefinedStringAndByteInputs(t *testing.T) {
 				testastic.RequireHTML(mtRequire, expectedFile, tc.mismatch)
 
 				// then: matching values pass and mismatches fail as HTML diffs
-				testastic.True(t, mtAssert.failed)
-				testastic.False(t, mtAssert.fatal)
-				testastic.NotContains(t, mtAssert.message, "unsupported")
-				testastic.True(t, mtRequire.failed)
-				testastic.True(t, mtRequire.fatal)
-				testastic.NotContains(t, mtRequire.message, "unsupported")
+				if !mtAssert.failed {
+					t.Error("expected AssertHTML to fail")
+				}
+
+				if mtAssert.fatal {
+					t.Error("expected AssertHTML failure to be non-fatal")
+				}
+
+				if strings.Contains(mtAssert.message, "unsupported") {
+					t.Errorf("unexpected unsupported error in AssertHTML:\n%s", mtAssert.message)
+				}
+
+				if !mtRequire.failed {
+					t.Error("expected RequireHTML to fail")
+				}
+
+				if !mtRequire.fatal {
+					t.Error("expected RequireHTML failure to be fatal")
+				}
+
+				if strings.Contains(mtRequire.message, "unsupported") {
+					t.Errorf("unexpected unsupported error in RequireHTML:\n%s", mtRequire.message)
+				}
 			})
 		}
 	})
@@ -287,8 +348,15 @@ func TestDocumentAssertions_DefinedStringAndByteInputs(t *testing.T) {
 		filePath := filepath.Join(dir, "empty.txt")
 		htmlPath := filepath.Join(dir, "empty.html")
 
-		testastic.RequireNoError(t, os.WriteFile(filePath, []byte(""), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(htmlPath, []byte(""), 0o600))
+		err := os.WriteFile(filePath, []byte(""), 0o600)
+		if err != nil {
+			t.Fatalf("failed to write empty text file: %v", err)
+		}
+
+		err = os.WriteFile(htmlPath, []byte(""), 0o600)
+		if err != nil {
+			t.Fatalf("failed to write empty HTML file: %v", err)
+		}
 
 		var empty definedBytes
 
@@ -311,8 +379,15 @@ func TestDefinedTextInputs_StringerPrecedence(t *testing.T) {
 		filePath := filepath.Join(dir, "expected.txt")
 		htmlPath := filepath.Join(dir, "expected.html")
 
-		testastic.RequireNoError(t, os.WriteFile(filePath, []byte("<p>from-stringer</p>"), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(htmlPath, []byte("<p>from-stringer</p>"), 0o600))
+		err := os.WriteFile(filePath, []byte("<p>from-stringer</p>"), 0o600)
+		if err != nil {
+			t.Fatalf("failed to write expected text file: %v", err)
+		}
+
+		err = os.WriteFile(htmlPath, []byte("<p>from-stringer</p>"), 0o600)
+		if err != nil {
+			t.Fatalf("failed to write expected HTML file: %v", err)
+		}
 
 		// when: passing it to string assertions, AssertFile, and AssertHTML
 		// then: String() output takes precedence over the underlying string value
@@ -334,8 +409,15 @@ func TestDefinedTextInputs_StringerPrecedence(t *testing.T) {
 		filePath := filepath.Join(dir, "expected.txt")
 		htmlPath := filepath.Join(dir, "expected.html")
 
-		testastic.RequireNoError(t, os.WriteFile(filePath, []byte("<p>from-bytes-stringer</p>"), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(htmlPath, []byte("<p>from-bytes-stringer</p>"), 0o600))
+		err := os.WriteFile(filePath, []byte("<p>from-bytes-stringer</p>"), 0o600)
+		if err != nil {
+			t.Fatalf("failed to write expected text file: %v", err)
+		}
+
+		err = os.WriteFile(htmlPath, []byte("<p>from-bytes-stringer</p>"), 0o600)
+		if err != nil {
+			t.Fatalf("failed to write expected HTML file: %v", err)
+		}
 
 		// when: passing it to string assertions, AssertFile, and AssertHTML
 		// then: String() output takes precedence over the underlying byte slice
@@ -362,18 +444,32 @@ func TestDefinedTextInputs_StringerPrecedence(t *testing.T) {
 		testastic.Contains(t, val, "raw")
 		testastic.NotContains(t, val, "ptr:")
 		testastic.Contains(t, ptr, "ptr:raw")
-		testastic.NotPanics(t, func() {
+		assertNoPanic(t, func() {
 			testastic.Contains(mtStr, nilPtr, "raw")
 			testastic.AssertFile(mtFile, "unused.txt", nilPtr)
 			testastic.AssertHTML(mtHTML, "unused.html", nilPtr)
 		})
 
 		// then: value uses underlying string, pointer uses String(), and typed-nil fails fatally
-		testastic.True(t, mtStr.fatal)
-		testastic.True(t, mtFile.fatal)
-		testastic.Contains(t, mtFile.message, "nil fmt.Stringer")
-		testastic.True(t, mtHTML.fatal)
-		testastic.Contains(t, mtHTML.message, "nil fmt.Stringer")
+		if !mtStr.fatal {
+			t.Error("expected Contains on typed-nil Stringer to fail fatally")
+		}
+
+		if !mtFile.fatal {
+			t.Error("expected AssertFile on typed-nil Stringer to fail fatally")
+		}
+
+		if !strings.Contains(mtFile.message, "nil fmt.Stringer") {
+			t.Errorf("expected nil fmt.Stringer error in AssertFile, got:\n%s", mtFile.message)
+		}
+
+		if !mtHTML.fatal {
+			t.Error("expected AssertHTML on typed-nil Stringer to fail fatally")
+		}
+
+		if !strings.Contains(mtHTML.message, "nil fmt.Stringer") {
+			t.Errorf("expected nil fmt.Stringer error in AssertHTML, got:\n%s", mtHTML.message)
+		}
 	})
 }
 
@@ -391,14 +487,26 @@ func TestDefinedTextInputs_TypedNilAndUnsupportedTypesFailFatally(t *testing.T) 
 
 		// when: passing it to AssertFile and AssertHTML
 		// then: neither panics and both fail fatally with a nil io.Reader error
-		testastic.NotPanics(t, func() {
+		assertNoPanic(t, func() {
 			testastic.AssertFile(mtFile, "unused.txt", nilReader)
 			testastic.AssertHTML(mtHTML, "unused.html", nilReader)
 		})
-		testastic.True(t, mtFile.fatal)
-		testastic.Contains(t, mtFile.message, "nil io.Reader")
-		testastic.True(t, mtHTML.fatal)
-		testastic.Contains(t, mtHTML.message, "nil io.Reader")
+
+		if !mtFile.fatal {
+			t.Error("expected AssertFile on typed-nil io.Reader to fail fatally")
+		}
+
+		if !strings.Contains(mtFile.message, "nil io.Reader") {
+			t.Errorf("expected nil io.Reader error in AssertFile, got:\n%s", mtFile.message)
+		}
+
+		if !mtHTML.fatal {
+			t.Error("expected AssertHTML on typed-nil io.Reader to fail fatally")
+		}
+
+		if !strings.Contains(mtHTML.message, "nil io.Reader") {
+			t.Errorf("expected nil io.Reader error in AssertHTML, got:\n%s", mtHTML.message)
+		}
 	})
 
 	t.Run("unsupported types and untyped nil fail fatally", func(t *testing.T) {
@@ -442,12 +550,21 @@ func TestDefinedTextInputs_TypedNilAndUnsupportedTypesFailFatally(t *testing.T) 
 				for _, check := range checks {
 					mt := &mockT{}
 
-					testastic.NotPanics(t, func() {
+					assertNoPanic(t, func() {
 						check.run(mt)
 					})
-					testastic.True(t, mt.fatal, testastic.WithMessagef("%s should fail fatally", check.name))
-					testastic.Contains(t, mt.message, "unsupported", testastic.WithMessage(check.name))
-					testastic.Contains(t, mt.message, "defined string/[]byte", testastic.WithMessage(check.name))
+
+					if !mt.fatal {
+						t.Errorf("%s should fail fatally", check.name)
+					}
+
+					if !strings.Contains(mt.message, "unsupported") {
+						t.Errorf("%s: expected unsupported error, got:\n%s", check.name, mt.message)
+					}
+
+					if !strings.Contains(mt.message, "defined string/[]byte") {
+						t.Errorf("%s: expected defined string/[]byte hint, got:\n%s", check.name, mt.message)
+					}
 				}
 			})
 		}
@@ -462,7 +579,11 @@ func TestJSONAndYAML_KeepAutoMarshalingDefinedStrings(t *testing.T) {
 
 		// given: an expected JSON file containing a JSON string literal and a defined string value
 		expectedFile := filepath.Join(t.TempDir(), "expected.json")
-		testastic.RequireNoError(t, os.WriteFile(expectedFile, []byte(`"{\"role\":\"admin\"}"`), 0o600))
+
+		err := os.WriteFile(expectedFile, []byte(`"{\"role\":\"admin\"}"`), 0o600)
+		if err != nil {
+			t.Fatalf("failed to write expected JSON: %v", err)
+		}
 
 		// when: passing a defined string whose text looks like a JSON object
 		// then: AssertJSON marshals it as a JSON string value rather than parsing it as raw JSON
@@ -474,7 +595,11 @@ func TestJSONAndYAML_KeepAutoMarshalingDefinedStrings(t *testing.T) {
 
 		// given: an expected YAML file containing a quoted string scalar and a defined string value
 		expectedFile := filepath.Join(t.TempDir(), "expected.yaml")
-		testastic.RequireNoError(t, os.WriteFile(expectedFile, []byte("\"role: admin\"\n"), 0o600))
+
+		err := os.WriteFile(expectedFile, []byte("\"role: admin\"\n"), 0o600)
+		if err != nil {
+			t.Fatalf("failed to write expected YAML: %v", err)
+		}
 
 		// when: passing a defined string whose text looks like a YAML mapping
 		// then: AssertYAML marshals it as a YAML string scalar rather than parsing it as raw YAML

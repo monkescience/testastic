@@ -448,8 +448,11 @@ func TestUnorderedObjectAssertions(t *testing.T) {
 					// given: an expected array of objects and unordered comparison options
 					path := filepath.Join(t.TempDir(), "expected")
 					expected := `[{"id":"a","active":true},{"id":"b","active":false}]`
+
 					err := os.WriteFile(path, []byte(expected), 0o600)
-					testastic.NoError(t, err)
+					if err != nil {
+						t.Fatalf("failed to write expected file: %v", err)
+					}
 
 					opts := []testastic.DocumentOption{testastic.IgnoreArrayOrder()}
 					if scenario.ignored != "" {
@@ -462,7 +465,9 @@ func TestUnorderedObjectAssertions(t *testing.T) {
 					format.assert(mt, path, scenario.actual, opts...)
 
 					// then: the failure outcome matches the scenario expectation
-					testastic.Equal(t, scenario.wantFail, mt.failed)
+					if mt.failed != scenario.wantFail {
+						t.Errorf("got failed=%v, want %v (message: %s)", mt.failed, scenario.wantFail, mt.message)
+					}
 				})
 			}
 		})
@@ -488,8 +493,11 @@ func TestUnorderedMixedObjectAssertions(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "expected")
 			expected := `[{"id":"a"},{"id":"{{anyString}}"},{"nested":{"id":"x"}},"tail",1]`
 			actual := `[1.0,"tail",{"id":"b"},{"nested":{"id":"x"}},{"id":"a"}]`
+
 			err := os.WriteFile(path, []byte(expected), 0o600)
-			testastic.NoError(t, err)
+			if err != nil {
+				t.Fatalf("failed to write expected file: %v", err)
+			}
 
 			// when: asserting with IgnoreArrayOrder
 			// then: the assertion passes despite reordering and numeric representation differences

@@ -1,6 +1,7 @@
 package testastic
 
 import (
+	"errors"
 	"testing"
 	"time"
 )
@@ -51,7 +52,9 @@ func TestNewRunCommand_WaitDelay(t *testing.T) {
 			cmd := newRunCommand(t.Context(), binary.path, []string{"arg"}, cfg, &capturedOutput{}, &capturedOutput{}, "")
 
 			// then: cmd.WaitDelay is bounded by the short post-cancel grace window
-			Equal(t, tc.expected, cmd.WaitDelay)
+			if cmd.WaitDelay != tc.expected {
+				t.Errorf("got WaitDelay %v, want %v", cmd.WaitDelay, tc.expected)
+			}
 		})
 	}
 }
@@ -130,9 +133,10 @@ func TestValidateBuildConfigError(t *testing.T) {
 
 				// when: validating the build configuration
 				err := validateBuildConfigError(cfg)
-
 				// then: validation succeeds without error
-				NoError(t, err)
+				if err != nil {
+					t.Errorf("unexpected validation error: %v", err)
+				}
 			})
 		}
 	})
@@ -178,7 +182,9 @@ func TestValidateBuildConfigError(t *testing.T) {
 				err := validateBuildConfigError(cfg)
 
 				// then: validation fails with the expected sentinel error
-				ErrorIs(t, err, tc.wantErr)
+				if !errors.Is(err, tc.wantErr) {
+					t.Errorf("got error %v, want %v", err, tc.wantErr)
+				}
 			})
 		}
 	})
@@ -274,7 +280,9 @@ func TestValidateBuildConfigError(t *testing.T) {
 				err := validateBuildConfigError(cfg)
 
 				// then: validation fails with the conflicting build arg sentinel error
-				ErrorIs(t, err, errBuildBinaryConflictingArg)
+				if !errors.Is(err, errBuildBinaryConflictingArg) {
+					t.Errorf("got error %v, want %v", err, errBuildBinaryConflictingArg)
+				}
 			})
 		}
 	})

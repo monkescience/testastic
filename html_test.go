@@ -1322,17 +1322,27 @@ func TestAssertHTML_UpdatePreservesMatchers(t *testing.T) {
 		testastic.AssertHTML(mt, expectedFile, actual, testastic.Update())
 
 		// then: all matching matchers are preserved and round-trip against new values
-		testastic.RequireFalse(t, mt.failed, testastic.WithMessagef("update should succeed: %s", mt.message))
+		if mt.failed {
+			t.Fatalf("update should succeed: %s", mt.message)
+		}
 
 		content, err := os.ReadFile(expectedFile)
-		testastic.RequireNoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to read updated HTML: %v", err)
+		}
 
 		updated := string(content)
-		testastic.Contains(t, updated, `id="user-{{anyUUID}}"`)
-		testastic.Contains(t, updated, `status="{{oneOf "pending" "active"}}"`)
-		testastic.Contains(t, updated, `<!-- built {{anyDateTime}} -->`)
-		testastic.Contains(t, updated, `<p>Tom &amp; {{anyString}}</p>`)
-		testastic.Contains(t, updated, `<span>new</span>`)
+		for _, want := range []string{
+			`id="user-{{anyUUID}}"`,
+			`status="{{oneOf "pending" "active"}}"`,
+			`<!-- built {{anyDateTime}} -->`,
+			`<p>Tom &amp; {{anyString}}</p>`,
+			`<span>new</span>`,
+		} {
+			if !strings.Contains(updated, want) {
+				t.Errorf("expected updated HTML to contain %q, got:\n%s", want, updated)
+			}
+		}
 
 		verify := &mockT{}
 		testastic.AssertHTML(verify, expectedFile,
@@ -1342,9 +1352,10 @@ func TestAssertHTML_UpdatePreservesMatchers(t *testing.T) {
 				`<span>new</span>`+
 				`</div>`,
 		)
-		testastic.False(t, verify.failed,
-			testastic.WithMessagef("updated HTML should match new dynamic values: %s", verify.message),
-		)
+
+		if verify.failed {
+			t.Errorf("updated HTML should match new dynamic values: %s", verify.message)
+		}
 	})
 
 	t.Run("preserves matchers on unordered children", func(t *testing.T) {
@@ -1361,12 +1372,19 @@ func TestAssertHTML_UpdatePreservesMatchers(t *testing.T) {
 		testastic.AssertHTML(mt, expectedFile, actual, testastic.IgnoreChildOrder(), testastic.Update())
 
 		// then: the matched unordered item keeps its matcher while the changed item updates
-		testastic.RequireFalse(t, mt.failed, testastic.WithMessagef("update should succeed: %s", mt.message))
+		if mt.failed {
+			t.Fatalf("update should succeed: %s", mt.message)
+		}
 
 		content, err := os.ReadFile(expectedFile)
-		testastic.RequireNoError(t, err)
-		testastic.Contains(t, string(content), `<li>id: {{anyUUID}}</li>`)
-		testastic.Contains(t, string(content), `<li>new</li>`)
+		if err != nil {
+			t.Fatalf("failed to read updated HTML: %v", err)
+		}
+
+		updated := string(content)
+		if !strings.Contains(updated, `<li>id: {{anyUUID}}</li>`) || !strings.Contains(updated, `<li>new</li>`) {
+			t.Errorf("unexpected updated HTML:\n%s", updated)
+		}
 	})
 
 	t.Run("replaces stale matcher that no longer matches actual", func(t *testing.T) {
@@ -1381,13 +1399,16 @@ func TestAssertHTML_UpdatePreservesMatchers(t *testing.T) {
 		testastic.AssertHTML(mt, expectedFile, actual, testastic.Update())
 
 		// then: the stale matcher is replaced so the updated file passes immediately
-		testastic.RequireFalse(t, mt.failed, testastic.WithMessagef("update should succeed: %s", mt.message))
+		if mt.failed {
+			t.Fatalf("update should succeed: %s", mt.message)
+		}
 
 		verify := &mockT{}
 		testastic.AssertHTML(verify, expectedFile, actual)
-		testastic.False(t, verify.failed,
-			testastic.WithMessagef("updated HTML should pass immediately: %s", verify.message),
-		)
+
+		if verify.failed {
+			t.Errorf("updated HTML should pass immediately: %s", verify.message)
+		}
 	})
 
 	t.Run("preserves matchers when ignored comments or elements differ in presence", func(t *testing.T) {
@@ -1419,22 +1440,33 @@ func TestAssertHTML_UpdatePreservesMatchers(t *testing.T) {
 		)
 
 		// then: the matcher is preserved in both ordered and unordered updates
-		testastic.RequireFalse(t, mtOrdered.failed,
-			testastic.WithMessagef("ordered update failed: %s", mtOrdered.message),
-		)
-		testastic.RequireFalse(t, mtUnordered.failed,
-			testastic.WithMessagef("unordered update failed: %s", mtUnordered.message),
-		)
+		if mtOrdered.failed {
+			t.Fatalf("ordered update failed: %s", mtOrdered.message)
+		}
+
+		if mtUnordered.failed {
+			t.Fatalf("unordered update failed: %s", mtUnordered.message)
+		}
 
 		orderedContent, err := os.ReadFile(orderedFile)
-		testastic.RequireNoError(t, err)
-		testastic.Contains(t, string(orderedContent), `<p>{{anyUUID}}</p>`)
-		testastic.Contains(t, string(orderedContent), `<span>new</span>`)
+		if err != nil {
+			t.Fatalf("failed to read ordered updated HTML: %v", err)
+		}
+
+		if !strings.Contains(string(orderedContent), `<p>{{anyUUID}}</p>`) ||
+			!strings.Contains(string(orderedContent), `<span>new</span>`) {
+			t.Errorf("unexpected ordered updated HTML:\n%s", orderedContent)
+		}
 
 		unorderedContent, err := os.ReadFile(unorderedFile)
-		testastic.RequireNoError(t, err)
-		testastic.Contains(t, string(unorderedContent), `<p>{{anyUUID}}</p>`)
-		testastic.Contains(t, string(unorderedContent), `<span>new</span>`)
+		if err != nil {
+			t.Fatalf("failed to read unordered updated HTML: %v", err)
+		}
+
+		if !strings.Contains(string(unorderedContent), `<p>{{anyUUID}}</p>`) ||
+			!strings.Contains(string(unorderedContent), `<span>new</span>`) {
+			t.Errorf("unexpected unordered updated HTML:\n%s", unorderedContent)
+		}
 	})
 
 	t.Run("preserves matchers under repeated ancestors with IgnoreChildOrderAt and IgnoreAttributeAt", func(t *testing.T) {
@@ -1461,12 +1493,19 @@ func TestAssertHTML_UpdatePreservesMatchers(t *testing.T) {
 		)
 
 		// then: the matcher inside the repeated ancestor subtree is preserved
-		testastic.RequireFalse(t, mt.failed, testastic.WithMessagef("update should succeed: %s", mt.message))
+		if mt.failed {
+			t.Fatalf("update should succeed: %s", mt.message)
+		}
 
 		content, err := os.ReadFile(expectedFile)
-		testastic.RequireNoError(t, err)
-		testastic.Contains(t, string(content), `id: {{anyUUID}}`)
-		testastic.Contains(t, string(content), `<li>new</li>`)
+		if err != nil {
+			t.Fatalf("failed to read updated HTML: %v", err)
+		}
+
+		if !strings.Contains(string(content), `id: {{anyUUID}}`) ||
+			!strings.Contains(string(content), `<li>new</li>`) {
+			t.Errorf("unexpected updated HTML:\n%s", content)
+		}
 	})
 
 	t.Run("keeps raw text unescaped in script and style elements on update", func(t *testing.T) {
@@ -1491,19 +1530,28 @@ func TestAssertHTML_UpdatePreservesMatchers(t *testing.T) {
 		testastic.AssertHTML(mt, expectedFile, actual, testastic.Update())
 
 		// then: raw text is not entity-escaped and the updated file passes immediately
-		testastic.RequireFalse(t, mt.failed, testastic.WithMessagef("update should succeed: %s", mt.message))
+		if mt.failed {
+			t.Fatalf("update should succeed: %s", mt.message)
+		}
 
 		content, err := os.ReadFile(expectedFile)
-		testastic.RequireNoError(t, err)
-		testastic.NotContains(t, string(content), "&#34;")
-		testastic.NotContains(t, string(content), "&lt;")
-		testastic.NotContains(t, string(content), "&amp;")
+		if err != nil {
+			t.Fatalf("failed to read updated HTML: %v", err)
+		}
+
+		updated := string(content)
+		for _, unwanted := range []string{"&#34;", "&lt;", "&amp;"} {
+			if strings.Contains(updated, unwanted) {
+				t.Errorf("did not expect %q in raw text HTML:\n%s", unwanted, updated)
+			}
+		}
 
 		verify := &mockT{}
 		testastic.AssertHTML(verify, expectedFile, actual)
-		testastic.False(t, verify.failed,
-			testastic.WithMessagef("updated raw-text HTML should pass immediately: %s", verify.message),
-		)
+
+		if verify.failed {
+			t.Errorf("updated raw-text HTML should pass immediately: %s", verify.message)
+		}
 	})
 
 	t.Run("preserves text ignore matcher when actual contains an element", func(t *testing.T) {
@@ -1518,12 +1566,19 @@ func TestAssertHTML_UpdatePreservesMatchers(t *testing.T) {
 		testastic.AssertHTML(mt, expectedFile, actual, testastic.Update())
 
 		// then: {{ignore}} is preserved rather than replaced by <b>dynamic</b>
-		testastic.RequireFalse(t, mt.failed, testastic.WithMessagef("update should succeed: %s", mt.message))
+		if mt.failed {
+			t.Fatalf("update should succeed: %s", mt.message)
+		}
 
 		content, err := os.ReadFile(expectedFile)
-		testastic.RequireNoError(t, err)
-		testastic.Contains(t, string(content), `<span>{{ignore}}</span>`)
-		testastic.Contains(t, string(content), `<p>new</p>`)
+		if err != nil {
+			t.Fatalf("failed to read updated HTML: %v", err)
+		}
+
+		if !strings.Contains(string(content), `<span>{{ignore}}</span>`) ||
+			!strings.Contains(string(content), `<p>new</p>`) {
+			t.Errorf("unexpected updated HTML:\n%s", content)
+		}
 	})
 }
 
@@ -1555,15 +1610,21 @@ func TestAssertHTML_DiagnosticDiffOmitsMatchedMatchersAndIgnoredNodes(t *testing
 		)
 
 		// then: matched matchers and ignored nodes are absent from diff noise while the real diff remains
-		testastic.RequireTrue(t, mt.failed, testastic.WithMessage("expected mismatch on <span>"))
-		testastic.NotContains(t, mt.message, "{{anyUUID}}")
-		testastic.NotContains(t, mt.message, "{{anyInt}}")
-		testastic.NotContains(t, mt.message, "{{ignore}}")
-		testastic.NotContains(t, mt.message, "data-trace")
-		testastic.NotContains(t, mt.message, "data-skip")
-		testastic.NotContains(t, mt.message, "<script>")
-		testastic.Contains(t, mt.message, "<span>old</span>")
-		testastic.Contains(t, mt.message, "<span>new</span>")
+		if !mt.failed {
+			t.Fatal("expected mismatch on <span>")
+		}
+
+		for _, unwanted := range []string{"{{anyUUID}}", "{{anyInt}}", "{{ignore}}", "data-trace", "data-skip", "<script>"} {
+			if strings.Contains(mt.message, unwanted) {
+				t.Errorf("did not expect %q in diff:\n%s", unwanted, mt.message)
+			}
+		}
+
+		for _, want := range []string{"<span>old</span>", "<span>new</span>"} {
+			if !strings.Contains(mt.message, want) {
+				t.Errorf("expected %q in diff:\n%s", want, mt.message)
+			}
+		}
 	})
 
 	t.Run("aligns unordered children in failure diff", func(t *testing.T) {
@@ -1578,13 +1639,26 @@ func TestAssertHTML_DiagnosticDiffOmitsMatchedMatchersAndIgnoredNodes(t *testing
 		testastic.AssertHTML(mt, expectedFile, actual, testastic.IgnoreChildOrder())
 
 		// then: matched reordered items appear as context rather than delete/insert noise
-		testastic.RequireTrue(t, mt.failed, testastic.WithMessage("expected mismatch on second item"))
-		testastic.NotContains(t, mt.message, "-       <li>first</li>")
-		testastic.NotContains(t, mt.message, "+       <li>first</li>")
-		testastic.NotContains(t, mt.message, "-       <li>third</li>")
-		testastic.NotContains(t, mt.message, "+       <li>third</li>")
-		testastic.Contains(t, mt.message, "<li>second</li>")
-		testastic.Contains(t, mt.message, "<li>changed</li>")
+		if !mt.failed {
+			t.Fatal("expected mismatch on second item")
+		}
+
+		for _, unwanted := range []string{
+			"-       <li>first</li>",
+			"+       <li>first</li>",
+			"-       <li>third</li>",
+			"+       <li>third</li>",
+		} {
+			if strings.Contains(mt.message, unwanted) {
+				t.Errorf("did not expect %q in diff:\n%s", unwanted, mt.message)
+			}
+		}
+
+		for _, want := range []string{"<li>second</li>", "<li>changed</li>"} {
+			if !strings.Contains(mt.message, want) {
+				t.Errorf("expected %q in diff:\n%s", want, mt.message)
+			}
+		}
 	})
 
 	t.Run("shows diff for non-ignored sibling when IgnoreElementAt targets first sibling", func(t *testing.T) {
@@ -1599,8 +1673,13 @@ func TestAssertHTML_DiagnosticDiffOmitsMatchedMatchersAndIgnoredNodes(t *testing
 		testastic.AssertHTML(mt, expectedFile, actual, testastic.IgnoreElementAt("html > body > div > span"))
 
 		// then: the assertion fails and displays the removed second span in the diff
-		testastic.RequireTrue(t, mt.failed, testastic.WithMessage("expected mismatch on second <span>"))
-		testastic.Contains(t, mt.message, "-       <span>second</span>")
+		if !mt.failed {
+			t.Fatal("expected mismatch on second <span>")
+		}
+
+		if !strings.Contains(mt.message, "-       <span>second</span>") {
+			t.Errorf("expected removed second span in diff:\n%s", mt.message)
+		}
 	})
 
 	t.Run("omits matched text ignore placeholder when actual contains an element", func(t *testing.T) {
@@ -1615,10 +1694,17 @@ func TestAssertHTML_DiagnosticDiffOmitsMatchedMatchersAndIgnoredNodes(t *testing
 		testastic.AssertHTML(mt, expectedFile, actual)
 
 		// then: {{ignore}} does not leak into the diff while the real mismatch is reported
-		testastic.RequireTrue(t, mt.failed, testastic.WithMessage("expected mismatch on <p>"))
-		testastic.NotContains(t, mt.message, "{{ignore}}")
-		testastic.Contains(t, mt.message, "<p>old</p>")
-		testastic.Contains(t, mt.message, "<p>new</p>")
+		if !mt.failed {
+			t.Fatal("expected mismatch on <p>")
+		}
+
+		if strings.Contains(mt.message, "{{ignore}}") {
+			t.Errorf("did not expect {{ignore}} in diff:\n%s", mt.message)
+		}
+
+		if !strings.Contains(mt.message, "<p>old</p>") || !strings.Contains(mt.message, "<p>new</p>") {
+			t.Errorf("expected <p> mismatch in diff:\n%s", mt.message)
+		}
 	})
 
 	t.Run("applies path-scoped ignores inside failing unordered siblings", func(t *testing.T) {
@@ -1645,12 +1731,19 @@ func TestAssertHTML_DiagnosticDiffOmitsMatchedMatchersAndIgnoredNodes(t *testing
 		)
 
 		// then: ignored attributes and reordered nested children stay out of the diff
-		testastic.RequireTrue(t, mt.failed, testastic.WithMessage("expected mismatch on <span>"))
-		testastic.NotContains(t, mt.message, "data-id")
-		testastic.NotContains(t, mt.message, "-           <p>x</p>")
-		testastic.NotContains(t, mt.message, "+           <p>y</p>")
-		testastic.Contains(t, mt.message, "<span>old</span>")
-		testastic.Contains(t, mt.message, "<span>new</span>")
+		if !mt.failed {
+			t.Fatal("expected mismatch on <span>")
+		}
+
+		for _, unwanted := range []string{"data-id", "-           <p>x</p>", "+           <p>y</p>"} {
+			if strings.Contains(mt.message, unwanted) {
+				t.Errorf("did not expect %q in diff:\n%s", unwanted, mt.message)
+			}
+		}
+
+		if !strings.Contains(mt.message, "<span>old</span>") || !strings.Contains(mt.message, "<span>new</span>") {
+			t.Errorf("expected <span> mismatch in diff:\n%s", mt.message)
+		}
 	})
 
 	t.Run("filters path-ignored attributes on actual during tag and node-type mismatches", func(t *testing.T) {
@@ -1673,13 +1766,29 @@ func TestAssertHTML_DiagnosticDiffOmitsMatchedMatchersAndIgnoredNodes(t *testing
 		)
 
 		// then: both fail and omit data-id from actual in the diagnostic diff
-		testastic.RequireTrue(t, mtTag.failed, testastic.WithMessage("expected tag mismatch"))
-		testastic.NotContains(t, mtTag.message, "data-id")
-		testastic.Contains(t, mtTag.message, "<span>world</span>")
+		if !mtTag.failed {
+			t.Fatal("expected tag mismatch")
+		}
 
-		testastic.RequireTrue(t, mtType.failed, testastic.WithMessage("expected node-type mismatch"))
-		testastic.NotContains(t, mtType.message, "data-id")
-		testastic.Contains(t, mtType.message, "<span>world</span>")
+		if strings.Contains(mtTag.message, "data-id") {
+			t.Errorf("did not expect data-id in tag mismatch diff:\n%s", mtTag.message)
+		}
+
+		if !strings.Contains(mtTag.message, "<span>world</span>") {
+			t.Errorf("expected <span>world</span> in tag mismatch diff:\n%s", mtTag.message)
+		}
+
+		if !mtType.failed {
+			t.Fatal("expected node-type mismatch")
+		}
+
+		if strings.Contains(mtType.message, "data-id") {
+			t.Errorf("did not expect data-id in node-type mismatch diff:\n%s", mtType.message)
+		}
+
+		if !strings.Contains(mtType.message, "<span>world</span>") {
+			t.Errorf("expected <span>world</span> in node-type mismatch diff:\n%s", mtType.message)
+		}
 	})
 
 	t.Run("handles literal, matched, ignored, and failing comments in diagnostic diffs", func(t *testing.T) {
@@ -1706,12 +1815,25 @@ func TestAssertHTML_DiagnosticDiffOmitsMatchedMatchersAndIgnoredNodes(t *testing
 		testastic.AssertHTML(mt, expectedFile, actual)
 
 		// then: matched and ignored comment matchers stay out of diff noise while failing comments appear
-		testastic.RequireTrue(t, mt.failed, testastic.WithMessage("expected comment mismatch"))
-		testastic.Contains(t, mt.message, "<!-- literal old -->")
-		testastic.Contains(t, mt.message, "<!-- literal new -->")
-		testastic.NotContains(t, mt.message, "<!-- build {{anyInt}} -->")
-		testastic.NotContains(t, mt.message, "{{ignore}}")
-		testastic.Contains(t, mt.message, "<!-- code {{anyInt}} -->")
-		testastic.Contains(t, mt.message, "<!-- code nope -->")
+		if !mt.failed {
+			t.Fatal("expected comment mismatch")
+		}
+
+		for _, want := range []string{
+			"<!-- literal old -->",
+			"<!-- literal new -->",
+			"<!-- code {{anyInt}} -->",
+			"<!-- code nope -->",
+		} {
+			if !strings.Contains(mt.message, want) {
+				t.Errorf("expected %q in diff:\n%s", want, mt.message)
+			}
+		}
+
+		for _, unwanted := range []string{"<!-- build {{anyInt}} -->", "{{ignore}}"} {
+			if strings.Contains(mt.message, unwanted) {
+				t.Errorf("did not expect %q in diff:\n%s", unwanted, mt.message)
+			}
+		}
 	})
 }

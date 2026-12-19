@@ -49,9 +49,13 @@ func TestHarnessCollectsProcessCoverage(t *testing.T) {
 
 	// when: exercising the subprocess before test shutdown
 	resp, err := http.Get(proc.URL() + "/data")
-	testastic.NoError(t, err)
+	if err != nil {
+		t.Fatalf("GET /data failed: %v", err)
+	}
 	defer resp.Body.Close() //nolint:errcheck // test cleanup
 
 	// then: the subprocess responds successfully
-	testastic.Equal(t, http.StatusOK, resp.StatusCode)
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("got status %d, want %d", resp.StatusCode, http.StatusOK)
+	}
 }

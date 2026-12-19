@@ -27,8 +27,11 @@ func TestAssertJSON(t *testing.T) {
 
 		// given: a valid expected JSON file
 		expectedFile := filepath.Join(t.TempDir(), "expected.json")
+
 		err := os.WriteFile(expectedFile, []byte(`{"name":"Alice"}`), 0o600)
-		testastic.NoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to write expected file: %v", err)
+		}
 
 		mt := &mockT{}
 
@@ -50,8 +53,11 @@ func TestAssertJSON(t *testing.T) {
 
 		// given: an expected file with trailing garbage after valid JSON
 		expectedFile := filepath.Join(t.TempDir(), "expected.json")
+
 		err := os.WriteFile(expectedFile, []byte(`{"name":"Alice"} trailing`), 0o600)
-		testastic.NoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to write expected file: %v", err)
+		}
 
 		mt := &mockT{}
 
@@ -108,8 +114,11 @@ func TestAssertJSON(t *testing.T) {
 
 		// given: expected JSON containing a literal value in the matcher namespace
 		expectedFile := filepath.Join(t.TempDir(), "expected.json")
+
 		err := os.WriteFile(expectedFile, []byte(`{"value":"__TESTASTIC_MATCHER_literal"}`), 0o600)
-		testastic.NoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to write expected file: %v", err)
+		}
 
 		mt := &mockT{}
 
@@ -127,9 +136,12 @@ func TestAssertJSON(t *testing.T) {
 
 		// given: a literal matching the first generated placeholder and a real matcher
 		expectedFile := filepath.Join(t.TempDir(), "expected.json")
+
 		err := os.WriteFile(expectedFile,
 			[]byte(`{"literal":"__TESTASTIC_MATCHER_0__","dynamic":"{{anyString}}"}`), 0o600)
-		testastic.NoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to write expected file: %v", err)
+		}
 
 		mt := &mockT{}
 
@@ -145,14 +157,20 @@ func TestAssertJSON(t *testing.T) {
 	t.Run("whitespace-only matcher directive is fatal", func(t *testing.T) {
 		t.Parallel()
 
+		// given: an expected JSON file with a whitespace-only matcher directive
 		expectedFile := filepath.Join(t.TempDir(), "expected.json")
+
 		err := os.WriteFile(expectedFile, []byte(`{"value":"{{ }}"}`), 0o600)
-		testastic.NoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to write expected file: %v", err)
+		}
 
 		mt := &mockT{}
 
+		// when: asserting against the expected file
 		testastic.AssertJSON(mt, expectedFile, `{"value":"anything"}`)
 
+		// then: the invalid directive fails fatally
 		if !mt.fatal {
 			t.Errorf("expected whitespace-only directive to be fatal, got: %s", mt.message)
 		}
@@ -262,8 +280,11 @@ func TestAssertJSON(t *testing.T) {
 
 		// given: a broad matcher before a more specific expected object
 		expectedFile := filepath.Join(t.TempDir(), "expected.json")
+
 		err := os.WriteFile(expectedFile, []byte(`{"items":["{{anyValue}}",{"id":1}]}`), 0o600)
-		testastic.NoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to write expected file: %v", err)
+		}
 
 		mt := &mockT{}
 		actual := `{"items":[{"id":1},"anything"]}`
@@ -351,8 +372,11 @@ func TestAssertJSON(t *testing.T) {
 
 		// given: adjacent integers above float64's exact integer range
 		expectedFile := filepath.Join(t.TempDir(), "expected.json")
+
 		err := os.WriteFile(expectedFile, []byte(`{"id":9007199254740992}`), 0o600)
-		testastic.NoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to write expected file: %v", err)
+		}
 
 		mt := &mockT{}
 
@@ -598,17 +622,25 @@ func TestAssertJSON_UpdateReplacesFailingRootMatcher(t *testing.T) {
 	testastic.AssertJSON(mt, expectedFile, "42", testastic.Update())
 
 	// then: the failing root matcher is replaced with the actual value and passes immediately
-	testastic.RequireFalse(t, mt.failed, testastic.WithMessagef("update should succeed: %s", mt.message))
+	if mt.failed {
+		t.Fatalf("update should succeed: %s", mt.message)
+	}
 
 	content, err := os.ReadFile(expectedFile)
-	testastic.RequireNoError(t, err)
-	testastic.Equal(t, "42\n", string(content))
+	if err != nil {
+		t.Fatalf("failed to read updated expected file: %v", err)
+	}
+
+	if string(content) != "42\n" {
+		t.Errorf("got content %q, want %q", string(content), "42\n")
+	}
 
 	verify := &mockT{}
 	testastic.AssertJSON(verify, expectedFile, "42")
-	testastic.False(t, verify.failed,
-		testastic.WithMessagef("updated JSON should pass immediately: %s", verify.message),
-	)
+
+	if verify.failed {
+		t.Errorf("updated JSON should pass immediately: %s", verify.message)
+	}
 }
 
 func TestAssertJSONUnorderedNumericRepresentations(t *testing.T) {
@@ -627,13 +659,23 @@ func TestAssertJSONUnorderedNumericRepresentations(t *testing.T) {
 		t.Run(scenario.name, func(t *testing.T) {
 			t.Parallel()
 
+			// given: an expected JSON array of numbers with varying numeric representations
 			path := filepath.Join(t.TempDir(), "expected.json")
+
 			err := os.WriteFile(path, []byte(`[0,1,1,-2,9007199254740993]`), 0o600)
-			testastic.NoError(t, err)
+			if err != nil {
+				t.Fatalf("failed to write expected file: %v", err)
+			}
 
 			mt := &mockT{}
+
+			// when: comparing with IgnoreArrayOrder
 			testastic.AssertJSON(mt, path, scenario.actual, testastic.IgnoreArrayOrder())
-			testastic.Equal(t, scenario.wantFail, mt.failed)
+
+			// then: the failure outcome matches the scenario expectation
+			if mt.failed != scenario.wantFail {
+				t.Errorf("got failed=%v, want %v (message: %s)", mt.failed, scenario.wantFail, mt.message)
+			}
 		})
 	}
 }

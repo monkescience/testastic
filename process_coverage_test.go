@@ -4,6 +4,7 @@ package testastic
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -19,12 +20,15 @@ func TestConvertProcessCoverage(t *testing.T) {
 
 		// when: converting process coverage
 		err := convertProcessCoverage(coverDir, outputPath)
-
 		// then: no output file is created and no error is returned
-		NoError(t, err)
+		if err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
 
 		_, err = os.Stat(outputPath)
-		True(t, os.IsNotExist(err))
+		if !os.IsNotExist(err) {
+			t.Errorf("expected output file not to exist, stat err=%v", err)
+		}
 	})
 
 	t.Run("creates output directory", func(t *testing.T) {
@@ -36,14 +40,15 @@ func TestConvertProcessCoverage(t *testing.T) {
 
 		// when: converting process coverage
 		err := convertProcessCoverage(coverDir, outputPath)
-
 		// then: no output directory is created because there is no coverage data
-		NoError(t, err)
+		if err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
 
-		// Output dir should exist even though no coverage data was produced
 		_, err = os.Stat(filepath.Dir(outputPath))
-		// Dir is not created when there are no entries
-		True(t, os.IsNotExist(err))
+		if !os.IsNotExist(err) {
+			t.Errorf("expected output dir not to exist, stat err=%v", err)
+		}
 	})
 }
 
@@ -51,21 +56,28 @@ func TestCollectSubprocessCoverage(t *testing.T) {
 	t.Run("returns nonzero when conversion fails after passing tests", func(t *testing.T) {
 		// given: subprocess coverage collection with an invalid output path
 		blockedDir := filepath.Join(t.TempDir(), "not-a-dir")
+
 		writeErr := os.WriteFile(blockedDir, []byte("blocked"), 0o600)
-		NoError(t, writeErr)
+		if writeErr != nil {
+			t.Fatalf("failed to write blocking file: %v", writeErr)
+		}
 
 		outputPath := filepath.Join(blockedDir, "coverage.out")
 
 		// when: tests pass but coverage conversion fails
 		code := collectSubprocessCoverage(func() int {
 			err := os.WriteFile(filepath.Join(getSharedCoverDir(), "covdata-entry"), []byte("coverage"), 0o600)
-			NoError(t, err)
+			if err != nil {
+				t.Errorf("failed to write coverage entry: %v", err)
+			}
 
 			return 0
 		}, outputPath)
 
 		// then: coverage conversion failure fails the run
-		Equal(t, 1, code)
+		if code != 1 {
+			t.Errorf("got exit code %d, want 1", code)
+		}
 	})
 
 	t.Run("rejects empty outputPath without running tests", func(t *testing.T) {
@@ -80,8 +92,13 @@ func TestCollectSubprocessCoverage(t *testing.T) {
 		}, "   ")
 
 		// then: it returns exit code 1 without invoking run
-		Equal(t, 1, code)
-		False(t, ran)
+		if code != 1 {
+			t.Errorf("got exit code %d, want 1", code)
+		}
+
+		if ran {
+			t.Error("expected run callback not to execute")
+		}
 	})
 
 	t.Run("resets sharedCoverDir and removes temp dir on panic", func(t *testing.T) {
@@ -89,20 +106,39 @@ func TestCollectSubprocessCoverage(t *testing.T) {
 		var createdDir string
 
 		// when: collectSubprocessCoverage runs and panics
-		Panics(t, func() {
+		didPanic := false
+
+		func() {
+			defer func() {
+				if recover() != nil {
+					didPanic = true
+				}
+			}()
+
 			collectSubprocessCoverage(func() int {
 				createdDir = getSharedCoverDir()
 
 				panic("boom")
 			}, filepath.Join(t.TempDir(), "coverage.out"))
-		})
+		}()
 
 		// then: sharedCoverDir is cleared and the temporary directory is removed
-		Equal(t, "", getSharedCoverDir())
-		NotEqual(t, "", createdDir)
+		if !didPanic {
+			t.Error("expected collectSubprocessCoverage to panic")
+		}
+
+		if got := getSharedCoverDir(); got != "" {
+			t.Errorf("got sharedCoverDir %q, want empty", got)
+		}
+
+		if createdDir == "" {
+			t.Fatal("expected non-empty createdDir")
+		}
 
 		_, statErr := os.Stat(createdDir)
-		True(t, os.IsNotExist(statErr))
+		if !os.IsNotExist(statErr) {
+			t.Errorf("expected temp dir %q to be removed, stat err=%v", createdDir, statErr)
+		}
 	})
 }
 
@@ -121,12 +157,23 @@ func TestSetupCoverDir_sharedDir(t *testing.T) {
 		result := setupCoverDir(t, "")
 
 		// then: the result is a fresh subdir inside the shared directory
-		NotEqual(t, dir, result)
-		HasPrefix(t, result, dir+string(filepath.Separator))
+		if result == dir {
+			t.Errorf("expected fresh subdir, got shared dir %q", result)
+		}
+
+		prefix := dir + string(filepath.Separator)
+		if !strings.HasPrefix(result, prefix) {
+			t.Errorf("expected %q to have prefix %q", result, prefix)
+		}
 
 		info, err := os.Stat(result)
-		NoError(t, err)
-		True(t, info.IsDir())
+		if err != nil {
+			t.Fatalf("os.Stat(%q) failed: %v", result, err)
+		}
+
+		if !info.IsDir() {
+			t.Errorf("expected %q to be a directory", result)
+		}
 	})
 
 	t.Run("each call returns a unique subdir to avoid covmeta races", func(t *testing.T) {
@@ -144,7 +191,9 @@ func TestSetupCoverDir_sharedDir(t *testing.T) {
 		second := setupCoverDir(t, "")
 
 		// then: the two calls hand out distinct directories (no covmeta.<hash> race)
-		NotEqual(t, first, second)
+		if first == second {
+			t.Errorf("expected distinct directories, both were %q", first)
+		}
 	})
 
 	t.Run("explicit coverDir takes precedence over shared dir", func(t *testing.T) {
@@ -161,7 +210,9 @@ func TestSetupCoverDir_sharedDir(t *testing.T) {
 		result := setupCoverDir(t, explicit)
 
 		// then: the explicit directory wins
-		Equal(t, explicit, result)
+		if result != explicit {
+			t.Errorf("got %q, want %q", result, explicit)
+		}
 	})
 
 	t.Run("falls back to temp dir when shared dir is empty", func(t *testing.T) {
@@ -176,7 +227,12 @@ func TestSetupCoverDir_sharedDir(t *testing.T) {
 		result := setupCoverDir(t, "")
 
 		// then: a temp coverage directory is created
-		Contains(t, result, "coverage")
-		NotEqual(t, "", result)
+		if !strings.Contains(result, "coverage") {
+			t.Errorf("expected %q to contain %q", result, "coverage")
+		}
+
+		if result == "" {
+			t.Error("expected non-empty coverage dir")
+		}
 	})
 }

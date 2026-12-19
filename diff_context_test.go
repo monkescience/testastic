@@ -92,7 +92,11 @@ func writeTempGolden(t *testing.T, name, content string) string {
 	t.Helper()
 
 	path := filepath.Join(t.TempDir(), name)
-	testastic.RequireNoError(t, os.WriteFile(path, []byte(content), 0o600))
+
+	err := os.WriteFile(path, []byte(content), 0o600)
+	if err != nil {
+		t.Fatalf("failed to write golden file: %v", err)
+	}
 
 	return path
 }
@@ -112,12 +116,19 @@ func TestAssertFileDiffContext(t *testing.T) {
 		testastic.AssertFile(mt, path, actual)
 
 		// then: every line is shown in full without unified hunk headers
-		testastic.True(t, mt.failed)
-		testastic.NotContains(t, mt.message, "@@ ")
-		testastic.Contains(t, mt.message, "  line-001\n")
-		testastic.Contains(t, mt.message, "- line-005")
-		testastic.Contains(t, mt.message, "+ changed-005")
-		testastic.Contains(t, mt.message, "  line-010\n")
+		if !mt.failed {
+			t.Error("expected AssertFile to fail")
+		}
+
+		if strings.Contains(mt.message, "@@ ") {
+			t.Errorf("did not expect hunk header in full diff:\n%s", mt.message)
+		}
+
+		for _, want := range []string{"  line-001\n", "- line-005", "+ changed-005", "  line-010\n"} {
+			if !strings.Contains(mt.message, want) {
+				t.Errorf("expected diff to contain %q, got:\n%s", want, mt.message)
+			}
+		}
 	})
 
 	t.Run("large document auto windows localized difference with default context", func(t *testing.T) {
@@ -132,18 +143,29 @@ func TestAssertFileDiffContext(t *testing.T) {
 		testastic.AssertFile(mt, path, actual)
 
 		// then: output collapses distant unchanged lines into one unified hunk with 3 context lines
-		testastic.True(t, mt.failed)
-		testastic.Contains(t, mt.message, "@@ -27,7 +27,7 @@\n")
-		testastic.Contains(t, mt.message, "  line-027\n")
-		testastic.Contains(t, mt.message, "  line-029\n")
-		testastic.Contains(t, mt.message, "- line-030")
-		testastic.Contains(t, mt.message, "+ changed-030")
-		testastic.Contains(t, mt.message, "  line-031\n")
-		testastic.Contains(t, mt.message, "  line-033\n")
-		testastic.NotContains(t, mt.message, "  line-001\n")
-		testastic.NotContains(t, mt.message, "  line-026\n")
-		testastic.NotContains(t, mt.message, "  line-034\n")
-		testastic.NotContains(t, mt.message, "  line-060\n")
+		if !mt.failed {
+			t.Error("expected AssertFile to fail")
+		}
+
+		for _, want := range []string{
+			"@@ -27,7 +27,7 @@\n",
+			"  line-027\n",
+			"  line-029\n",
+			"- line-030",
+			"+ changed-030",
+			"  line-031\n",
+			"  line-033\n",
+		} {
+			if !strings.Contains(mt.message, want) {
+				t.Errorf("expected diff to contain %q, got:\n%s", want, mt.message)
+			}
+		}
+
+		for _, unwanted := range []string{"  line-001\n", "  line-026\n", "  line-034\n", "  line-060\n"} {
+			if strings.Contains(mt.message, unwanted) {
+				t.Errorf("did not expect diff to contain %q, got:\n%s", unwanted, mt.message)
+			}
+		}
 	})
 
 	t.Run("large document renders multiple separated hunks", func(t *testing.T) {
@@ -158,11 +180,25 @@ func TestAssertFileDiffContext(t *testing.T) {
 		testastic.AssertFile(mt, path, actual)
 
 		// then: two separate unified hunks are shown and the middle region is collapsed
-		testastic.True(t, mt.failed)
-		testastic.Contains(t, mt.message, "@@ -7,7 +7,7 @@\n")
-		testastic.Contains(t, mt.message, "@@ -57,7 +57,7 @@\n")
-		testastic.Equal(t, 2, strings.Count(mt.message, "@@ "))
-		testastic.NotContains(t, mt.message, "  line-035\n")
+		if !mt.failed {
+			t.Error("expected AssertFile to fail")
+		}
+
+		if !strings.Contains(mt.message, "@@ -7,7 +7,7 @@\n") {
+			t.Errorf("expected first hunk header, got:\n%s", mt.message)
+		}
+
+		if !strings.Contains(mt.message, "@@ -57,7 +57,7 @@\n") {
+			t.Errorf("expected second hunk header, got:\n%s", mt.message)
+		}
+
+		if got := strings.Count(mt.message, "@@ "); got != 2 {
+			t.Errorf("got %d hunks, want 2:\n%s", got, mt.message)
+		}
+
+		if strings.Contains(mt.message, "  line-035\n") {
+			t.Errorf("expected middle line to be omitted, got:\n%s", mt.message)
+		}
 	})
 
 	t.Run("large document merges overlapping and touching context windows", func(t *testing.T) {
@@ -177,12 +213,25 @@ func TestAssertFileDiffContext(t *testing.T) {
 		testastic.AssertFile(mt, path, actual)
 
 		// then: both changes appear in a single merged hunk
-		testastic.True(t, mt.failed)
-		testastic.Equal(t, 1, strings.Count(mt.message, "@@ "))
-		testastic.Contains(t, mt.message, "@@ -17,13 +17,13 @@\n")
-		testastic.Contains(t, mt.message, "  line-023\n")
-		testastic.NotContains(t, mt.message, "  line-016\n")
-		testastic.NotContains(t, mt.message, "  line-030\n")
+		if !mt.failed {
+			t.Error("expected AssertFile to fail")
+		}
+
+		if got := strings.Count(mt.message, "@@ "); got != 1 {
+			t.Errorf("got %d hunks, want 1:\n%s", got, mt.message)
+		}
+
+		if !strings.Contains(mt.message, "@@ -17,13 +17,13 @@\n") {
+			t.Errorf("expected merged hunk header, got:\n%s", mt.message)
+		}
+
+		if !strings.Contains(mt.message, "  line-023\n") {
+			t.Errorf("expected intermediate line in merged hunk, got:\n%s", mt.message)
+		}
+
+		if strings.Contains(mt.message, "  line-016\n") || strings.Contains(mt.message, "  line-030\n") {
+			t.Errorf("expected lines outside merged window to be omitted, got:\n%s", mt.message)
+		}
 	})
 
 	t.Run("WithDiffContext overrides context lines on small and large documents", func(t *testing.T) {
@@ -202,17 +251,35 @@ func TestAssertFileDiffContext(t *testing.T) {
 		testastic.AssertFile(mtLarge, largePath, largeActual, testastic.WithDiffContext(0))
 
 		// then: both diffs honor the explicit context window sizes
-		testastic.True(t, mtSmall.failed)
-		testastic.Contains(t, mtSmall.message, "@@ -5,3 +5,3 @@\n")
-		testastic.Contains(t, mtSmall.message, "  line-005\n")
-		testastic.Contains(t, mtSmall.message, "  line-007\n")
-		testastic.NotContains(t, mtSmall.message, "  line-001\n")
-		testastic.NotContains(t, mtSmall.message, "  line-012\n")
+		if !mtSmall.failed {
+			t.Error("expected small AssertFile to fail")
+		}
 
-		testastic.True(t, mtLarge.failed)
-		testastic.Contains(t, mtLarge.message, "@@ -30,1 +30,1 @@\n")
-		testastic.NotContains(t, mtLarge.message, "  line-029\n")
-		testastic.NotContains(t, mtLarge.message, "  line-031\n")
+		for _, want := range []string{"@@ -5,3 +5,3 @@\n", "  line-005\n", "  line-007\n"} {
+			if !strings.Contains(mtSmall.message, want) {
+				t.Errorf("expected small diff to contain %q, got:\n%s", want, mtSmall.message)
+			}
+		}
+
+		for _, unwanted := range []string{"  line-001\n", "  line-012\n"} {
+			if strings.Contains(mtSmall.message, unwanted) {
+				t.Errorf("did not expect small diff to contain %q, got:\n%s", unwanted, mtSmall.message)
+			}
+		}
+
+		if !mtLarge.failed {
+			t.Error("expected large AssertFile to fail")
+		}
+
+		if !strings.Contains(mtLarge.message, "@@ -30,1 +30,1 @@\n") {
+			t.Errorf("expected zero-context hunk header, got:\n%s", mtLarge.message)
+		}
+
+		for _, unwanted := range []string{"  line-029\n", "  line-031\n"} {
+			if strings.Contains(mtLarge.message, unwanted) {
+				t.Errorf("did not expect zero-context diff to contain %q, got:\n%s", unwanted, mtLarge.message)
+			}
+		}
 	})
 
 	t.Run("FullDiff disables auto windowing on large documents", func(t *testing.T) {
@@ -227,10 +294,17 @@ func TestAssertFileDiffContext(t *testing.T) {
 		testastic.AssertFile(mt, path, actual, testastic.FullDiff())
 
 		// then: every unchanged line is printed with no hunk header
-		testastic.True(t, mt.failed)
-		testastic.NotContains(t, mt.message, "@@ ")
-		testastic.Contains(t, mt.message, "  line-001\n")
-		testastic.Contains(t, mt.message, "  line-060\n")
+		if !mt.failed {
+			t.Error("expected AssertFile to fail")
+		}
+
+		if strings.Contains(mt.message, "@@ ") {
+			t.Errorf("did not expect hunk header in full diff:\n%s", mt.message)
+		}
+
+		if !strings.Contains(mt.message, "  line-001\n") || !strings.Contains(mt.message, "  line-060\n") {
+			t.Errorf("expected full diff boundaries, got:\n%s", mt.message)
+		}
 	})
 
 	t.Run("last diff context option wins between WithDiffContext and FullDiff", func(t *testing.T) {
@@ -247,10 +321,21 @@ func TestAssertFileDiffContext(t *testing.T) {
 		testastic.AssertFile(mtFull, path, actual, testastic.WithDiffContext(1), testastic.FullDiff())
 
 		// then: the final option controls diff rendering
-		testastic.Contains(t, mtWindowed.message, "@@ -29,3 +29,3 @@\n")
-		testastic.NotContains(t, mtWindowed.message, "  line-001\n")
-		testastic.NotContains(t, mtFull.message, "@@ ")
-		testastic.Contains(t, mtFull.message, "  line-001\n")
+		if !strings.Contains(mtWindowed.message, "@@ -29,3 +29,3 @@\n") {
+			t.Errorf("expected windowed hunk header, got:\n%s", mtWindowed.message)
+		}
+
+		if strings.Contains(mtWindowed.message, "  line-001\n") {
+			t.Errorf("did not expect line-001 in windowed diff:\n%s", mtWindowed.message)
+		}
+
+		if strings.Contains(mtFull.message, "@@ ") {
+			t.Errorf("did not expect hunk header in full diff:\n%s", mtFull.message)
+		}
+
+		if !strings.Contains(mtFull.message, "  line-001\n") {
+			t.Errorf("expected line-001 in full diff:\n%s", mtFull.message)
+		}
 	})
 
 	t.Run("negative WithDiffContext fails fatally", func(t *testing.T) {
@@ -269,13 +354,19 @@ func TestAssertFileDiffContext(t *testing.T) {
 		)
 
 		// then: validation fails fatally in both cases with a clear error message
-		testastic.True(t, mtSolo.fatal)
-		testastic.Contains(t, mtSolo.message, "invalid diff context option for AssertFile")
-		testastic.Contains(t, mtSolo.message, "must not be negative")
+		for _, mt := range []*mockT{mtSolo, mtFollowed} {
+			if !mt.fatal {
+				t.Error("expected negative WithDiffContext to fail fatally")
+			}
 
-		testastic.True(t, mtFollowed.fatal)
-		testastic.Contains(t, mtFollowed.message, "invalid diff context option for AssertFile")
-		testastic.Contains(t, mtFollowed.message, "must not be negative")
+			if !strings.Contains(mt.message, "invalid diff context option for AssertFile") {
+				t.Errorf("expected invalid diff context error, got:\n%s", mt.message)
+			}
+
+			if !strings.Contains(mt.message, "must not be negative") {
+				t.Errorf("expected negative value diagnostic, got:\n%s", mt.message)
+			}
+		}
 	})
 
 	t.Run("golden file update writes full large file unchanged", func(t *testing.T) {
@@ -290,8 +381,13 @@ func TestAssertFileDiffContext(t *testing.T) {
 
 		// then: the golden file contains the complete updated document without hunk markers
 		got, err := os.ReadFile(path)
-		testastic.RequireNoError(t, err)
-		testastic.Equal(t, actual, string(got))
+		if err != nil {
+			t.Fatalf("failed to read updated golden file: %v", err)
+		}
+
+		if string(got) != actual {
+			t.Errorf("got content %q, want %q", string(got), actual)
+		}
 	})
 }
 
@@ -310,10 +406,17 @@ func TestAssertJSONDiffContext(t *testing.T) {
 		testastic.AssertJSON(mt, path, actual)
 
 		// then: full JSON is rendered without unified hunk headers
-		testastic.True(t, mt.failed)
-		testastic.NotContains(t, mt.message, "@@ ")
-		testastic.Contains(t, mt.message, `"k001": "value-001"`)
-		testastic.Contains(t, mt.message, `"k006": "value-006"`)
+		if !mt.failed {
+			t.Error("expected AssertJSON to fail")
+		}
+
+		if strings.Contains(mt.message, "@@ ") {
+			t.Errorf("did not expect hunk header in small JSON diff:\n%s", mt.message)
+		}
+
+		if !strings.Contains(mt.message, `"k001": "value-001"`) || !strings.Contains(mt.message, `"k006": "value-006"`) {
+			t.Errorf("expected full JSON fields in diff, got:\n%s", mt.message)
+		}
 	})
 
 	t.Run("large JSON auto windows localized difference", func(t *testing.T) {
@@ -328,14 +431,30 @@ func TestAssertJSONDiffContext(t *testing.T) {
 		testastic.AssertJSON(mt, path, actual)
 
 		// then: output shows a single unified hunk around k030 and collapses distant fields
-		testastic.True(t, mt.failed)
-		testastic.Equal(t, 1, strings.Count(mt.message, "@@ "))
-		testastic.Contains(t, mt.message, "@@ -28,7 +28,7 @@\n")
-		testastic.Contains(t, mt.message, `"k027": "value-027"`)
-		testastic.Contains(t, mt.message, `"k030": "updated-030"`)
-		testastic.Contains(t, mt.message, `"k033": "value-033"`)
-		testastic.NotContains(t, mt.message, `"k001": "value-001"`)
-		testastic.NotContains(t, mt.message, `"k060": "value-060"`)
+		if !mt.failed {
+			t.Error("expected AssertJSON to fail")
+		}
+
+		if got := strings.Count(mt.message, "@@ "); got != 1 {
+			t.Errorf("got %d hunks, want 1:\n%s", got, mt.message)
+		}
+
+		for _, want := range []string{
+			"@@ -28,7 +28,7 @@\n",
+			`"k027": "value-027"`,
+			`"k030": "updated-030"`,
+			`"k033": "value-033"`,
+		} {
+			if !strings.Contains(mt.message, want) {
+				t.Errorf("expected JSON diff to contain %q, got:\n%s", want, mt.message)
+			}
+		}
+
+		for _, unwanted := range []string{`"k001": "value-001"`, `"k060": "value-060"`} {
+			if strings.Contains(mt.message, unwanted) {
+				t.Errorf("did not expect JSON diff to contain %q, got:\n%s", unwanted, mt.message)
+			}
+		}
 	})
 
 	t.Run("large JSON renders separated hunks and merges overlapping windows", func(t *testing.T) {
@@ -354,11 +473,22 @@ func TestAssertJSONDiffContext(t *testing.T) {
 		testastic.AssertJSON(mt, path, actual)
 
 		// then: nearby changes merge into one hunk while the distant change forms a second hunk
-		testastic.True(t, mt.failed)
-		testastic.Equal(t, 2, strings.Count(mt.message, "@@ "))
-		testastic.Contains(t, mt.message, `"k017": "value-017"`)
-		testastic.Contains(t, mt.message, `"k050": "updated-050"`)
-		testastic.NotContains(t, mt.message, `"k035": "value-035"`)
+		if !mt.failed {
+			t.Error("expected AssertJSON to fail")
+		}
+
+		if got := strings.Count(mt.message, "@@ "); got != 2 {
+			t.Errorf("got %d hunks, want 2:\n%s", got, mt.message)
+		}
+
+		if !strings.Contains(mt.message, `"k017": "value-017"`) ||
+			!strings.Contains(mt.message, `"k050": "updated-050"`) {
+			t.Errorf("expected merged and distant hunks, got:\n%s", mt.message)
+		}
+
+		if strings.Contains(mt.message, `"k035": "value-035"`) {
+			t.Errorf("did not expect collapsed middle field, got:\n%s", mt.message)
+		}
 	})
 
 	t.Run("WithDiffContext and FullDiff override JSON diff output", func(t *testing.T) {
@@ -375,13 +505,23 @@ func TestAssertJSONDiffContext(t *testing.T) {
 		testastic.AssertJSON(mtFull, path, actual, testastic.FullDiff())
 
 		// then: WithDiffContext narrows the window to 1 line and FullDiff prints the entire object
-		testastic.Contains(t, mtCustom.message, "@@ -30,3 +30,3 @@\n")
-		testastic.Contains(t, mtCustom.message, `"k029": "value-029"`)
-		testastic.NotContains(t, mtCustom.message, `"k028": "value-028"`)
+		if !strings.Contains(mtCustom.message, "@@ -30,3 +30,3 @@\n") ||
+			!strings.Contains(mtCustom.message, `"k029": "value-029"`) {
+			t.Errorf("expected 1-line context window, got:\n%s", mtCustom.message)
+		}
 
-		testastic.NotContains(t, mtFull.message, "@@ ")
-		testastic.Contains(t, mtFull.message, `"k001": "value-001"`)
-		testastic.Contains(t, mtFull.message, `"k060": "value-060"`)
+		if strings.Contains(mtCustom.message, `"k028": "value-028"`) {
+			t.Errorf("did not expect k028 outside 1-line context window:\n%s", mtCustom.message)
+		}
+
+		if strings.Contains(mtFull.message, "@@ ") {
+			t.Errorf("did not expect hunk header in full JSON diff:\n%s", mtFull.message)
+		}
+
+		if !strings.Contains(mtFull.message, `"k001": "value-001"`) ||
+			!strings.Contains(mtFull.message, `"k060": "value-060"`) {
+			t.Errorf("expected full JSON diff boundaries, got:\n%s", mtFull.message)
+		}
 	})
 
 	t.Run("golden file update writes full JSON unchanged", func(t *testing.T) {
@@ -396,11 +536,20 @@ func TestAssertJSONDiffContext(t *testing.T) {
 
 		// then: the updated file contains the full JSON document with no truncation
 		testastic.AssertJSON(t, path, actual)
+
 		got, err := os.ReadFile(path)
-		testastic.RequireNoError(t, err)
-		testastic.NotContains(t, string(got), "@@ ")
-		testastic.Contains(t, string(got), `"k001": "value-001"`)
-		testastic.Contains(t, string(got), `"k060": "value-060"`)
+		if err != nil {
+			t.Fatalf("failed to read updated golden JSON: %v", err)
+		}
+
+		content := string(got)
+		if strings.Contains(content, "@@ ") {
+			t.Errorf("did not expect hunk header in updated JSON:\n%s", content)
+		}
+
+		if !strings.Contains(content, `"k001": "value-001"`) || !strings.Contains(content, `"k060": "value-060"`) {
+			t.Errorf("expected full updated JSON content, got:\n%s", content)
+		}
 	})
 }
 
@@ -427,19 +576,30 @@ func TestAssertYAMLAndHTMLDiffContext(t *testing.T) {
 		testastic.AssertYAML(mtFull, largePath, largeActual, testastic.FullDiff())
 
 		// then: small shows full diff, auto windows with 3 context lines, zero shows only edits, and FullDiff shows all
-		testastic.NotContains(t, mtSmall.message, "@@ ")
-		testastic.Contains(t, mtSmall.message, "k001: value-001")
-		testastic.Contains(t, mtSmall.message, "k005: value-005")
+		if strings.Contains(mtSmall.message, "@@ ") {
+			t.Errorf("did not expect hunk header in small YAML diff:\n%s", mtSmall.message)
+		}
 
-		testastic.Contains(t, mtAuto.message, "@@ -27,7 +27,7 @@\n")
-		testastic.NotContains(t, mtAuto.message, "k001: value-001")
+		if !strings.Contains(mtSmall.message, "k001: value-001") ||
+			!strings.Contains(mtSmall.message, "k005: value-005") {
+			t.Errorf("expected full small YAML diff, got:\n%s", mtSmall.message)
+		}
 
-		testastic.Contains(t, mtZero.message, "@@ -30,1 +30,1 @@\n")
-		testastic.NotContains(t, mtZero.message, "k029: value-029")
+		if !strings.Contains(mtAuto.message, "@@ -27,7 +27,7 @@\n") ||
+			strings.Contains(mtAuto.message, "k001: value-001") {
+			t.Errorf("expected auto-windowed YAML diff, got:\n%s", mtAuto.message)
+		}
 
-		testastic.NotContains(t, mtFull.message, "@@ ")
-		testastic.Contains(t, mtFull.message, "k001: value-001")
-		testastic.Contains(t, mtFull.message, "k060: value-060")
+		if !strings.Contains(mtZero.message, "@@ -30,1 +30,1 @@\n") ||
+			strings.Contains(mtZero.message, "k029: value-029") {
+			t.Errorf("expected zero-context YAML diff, got:\n%s", mtZero.message)
+		}
+
+		if strings.Contains(mtFull.message, "@@ ") ||
+			!strings.Contains(mtFull.message, "k001: value-001") ||
+			!strings.Contains(mtFull.message, "k060: value-060") {
+			t.Errorf("expected full YAML diff, got:\n%s", mtFull.message)
+		}
 	})
 
 	t.Run("HTML small renders full diff and large auto windows with option overrides", func(t *testing.T) {
@@ -462,22 +622,36 @@ func TestAssertYAMLAndHTMLDiffContext(t *testing.T) {
 		testastic.AssertHTML(mtFull, largePath, largeActual, testastic.FullDiff())
 
 		// then: small shows full DOM, auto windows around item-030, WithDiffContext(1) narrows it, and FullDiff shows all
-		testastic.NotContains(t, mtSmall.message, "@@ ")
-		testastic.Contains(t, mtSmall.message, "<li>item-001</li>")
-		testastic.Contains(t, mtSmall.message, "<li>item-005</li>")
+		if strings.Contains(mtSmall.message, "@@ ") ||
+			!strings.Contains(mtSmall.message, "<li>item-001</li>") ||
+			!strings.Contains(mtSmall.message, "<li>item-005</li>") {
+			t.Errorf("expected full small HTML diff, got:\n%s", mtSmall.message)
+		}
 
-		testastic.Equal(t, 1, strings.Count(mtAuto.message, "@@ "))
-		testastic.Contains(t, mtAuto.message, "<li>updated-030</li>")
-		testastic.NotContains(t, mtAuto.message, "<li>item-001</li>")
-		testastic.NotContains(t, mtAuto.message, "<li>item-060</li>")
+		if got := strings.Count(mtAuto.message, "@@ "); got != 1 {
+			t.Errorf("got %d hunks in auto HTML diff, want 1:\n%s", got, mtAuto.message)
+		}
 
-		testastic.Equal(t, 1, strings.Count(mtOne.message, "@@ "))
-		testastic.Contains(t, mtOne.message, "<li>item-029</li>")
-		testastic.NotContains(t, mtOne.message, "<li>item-028</li>")
+		if !strings.Contains(mtAuto.message, "<li>updated-030</li>") ||
+			strings.Contains(mtAuto.message, "<li>item-001</li>") ||
+			strings.Contains(mtAuto.message, "<li>item-060</li>") {
+			t.Errorf("expected auto-windowed HTML diff, got:\n%s", mtAuto.message)
+		}
 
-		testastic.NotContains(t, mtFull.message, "@@ ")
-		testastic.Contains(t, mtFull.message, "<li>item-001</li>")
-		testastic.Contains(t, mtFull.message, "<li>item-060</li>")
+		if got := strings.Count(mtOne.message, "@@ "); got != 1 {
+			t.Errorf("got %d hunks in 1-line context HTML diff, want 1:\n%s", got, mtOne.message)
+		}
+
+		if !strings.Contains(mtOne.message, "<li>item-029</li>") ||
+			strings.Contains(mtOne.message, "<li>item-028</li>") {
+			t.Errorf("expected 1-line context HTML diff, got:\n%s", mtOne.message)
+		}
+
+		if strings.Contains(mtFull.message, "@@ ") ||
+			!strings.Contains(mtFull.message, "<li>item-001</li>") ||
+			!strings.Contains(mtFull.message, "<li>item-060</li>") {
+			t.Errorf("expected full HTML diff, got:\n%s", mtFull.message)
+		}
 	})
 
 	t.Run("Require counterparts forward diff context options and reject negative values", func(t *testing.T) {
@@ -536,10 +710,21 @@ func TestAssertYAMLAndHTMLDiffContext(t *testing.T) {
 				tc.run(mtInvalid, testastic.WithDiffContext(-2))
 
 				// then: valid options window the fatal diff and negative values fail validation fatally
-				testastic.True(t, mtValid.fatal)
-				testastic.Contains(t, mtValid.message, "@@ ")
-				testastic.True(t, mtInvalid.fatal)
-				testastic.Contains(t, mtInvalid.message, "invalid diff context option")
+				if !mtValid.fatal {
+					t.Errorf("%s: expected fatal failure for valid diff context", tc.name)
+				}
+
+				if !strings.Contains(mtValid.message, "@@ ") {
+					t.Errorf("%s: expected hunk header in diff, got:\n%s", tc.name, mtValid.message)
+				}
+
+				if !mtInvalid.fatal {
+					t.Errorf("%s: expected fatal failure for negative diff context", tc.name)
+				}
+
+				if !strings.Contains(mtInvalid.message, "invalid diff context option") {
+					t.Errorf("%s: expected invalid diff context error, got:\n%s", tc.name, mtInvalid.message)
+				}
 			})
 		}
 	})

@@ -63,7 +63,9 @@ func assertMessageLineContains(t *testing.T, msg, prefix, want string) {
 
 	for line := range strings.SplitSeq(msg, "\n") {
 		if strings.Contains(line, prefix) {
-			testastic.Contains(t, line, want)
+			if !strings.Contains(line, want) {
+				t.Errorf("expected line %q to contain %q in message:\n%s", line, want, msg)
+			}
 
 			return
 		}
@@ -154,10 +156,16 @@ func TestDeepEqual(t *testing.T) {
 		testastic.DeepEqual(mt, []int{1, 2, 3}, []int{1, 2, 4})
 
 		// then: the test fails with concise formatVal output unchanged
-		testastic.RequireTrue(t, mt.failed)
+		if !mt.failed {
+			t.Fatal("expected DeepEqual to fail")
+		}
+
 		assertMessageLineContains(t, mt.message, "expected:", "[1 2 3]")
 		assertMessageLineContains(t, mt.message, "actual:", "[1 2 4]")
-		testastic.NotContains(t, mt.message, "[]int{1, 2, 3}")
+
+		if strings.Contains(mt.message, "[]int{1, 2, 3}") {
+			t.Errorf("did not expect Go-syntax formatting in message:\n%s", mt.message)
+		}
 	})
 
 	t.Run("fail disambiguates nil slice vs empty slice", func(t *testing.T) {
@@ -170,7 +178,10 @@ func TestDeepEqual(t *testing.T) {
 		testastic.DeepEqual(mt, []int(nil), []int{})
 
 		// then: expected and actual render distinct Go-syntax representations
-		testastic.RequireTrue(t, mt.failed)
+		if !mt.failed {
+			t.Fatal("expected DeepEqual to fail")
+		}
+
 		assertMessageLineContains(t, mt.message, "expected:", "[]int(nil)")
 		assertMessageLineContains(t, mt.message, "actual:", "[]int{}")
 	})
@@ -185,7 +196,10 @@ func TestDeepEqual(t *testing.T) {
 		testastic.DeepEqual(mt, any(int(1)), any(int64(1)))
 
 		// then: expected and actual include concrete type names
-		testastic.RequireTrue(t, mt.failed)
+		if !mt.failed {
+			t.Fatal("expected DeepEqual to fail")
+		}
+
 		assertMessageLineContains(t, mt.message, "expected:", "int(1)")
 		assertMessageLineContains(t, mt.message, "actual:", "int64(1)")
 	})
@@ -200,7 +214,10 @@ func TestDeepEqual(t *testing.T) {
 		testastic.DeepEqual(mt, map[string]int(nil), map[string]int{})
 
 		// then: expected and actual render distinct Go-syntax representations
-		testastic.RequireTrue(t, mt.failed)
+		if !mt.failed {
+			t.Fatal("expected DeepEqual to fail")
+		}
+
 		assertMessageLineContains(t, mt.message, "expected:", "map[string]int(nil)")
 		assertMessageLineContains(t, mt.message, "actual:", "map[string]int{}")
 	})
@@ -215,7 +232,10 @@ func TestDeepEqual(t *testing.T) {
 		testastic.DeepEqual(mt, any(sameSyntaxA{}), any(sameSyntaxB{}))
 
 		// then: expected and actual include concrete type names
-		testastic.RequireTrue(t, mt.failed)
+		if !mt.failed {
+			t.Fatal("expected DeepEqual to fail")
+		}
+
 		assertMessageLineContains(t, mt.message, "expected:", "sameSyntaxA(same)")
 		assertMessageLineContains(t, mt.message, "actual:", "sameSyntaxB(same)")
 	})
@@ -230,7 +250,10 @@ func TestDeepEqual(t *testing.T) {
 		testastic.RequireDeepEqual(mt, []int(nil), []int{})
 
 		// then: the assertion fails fatally with distinct representations
-		testastic.RequireTrue(t, mt.fatal)
+		if !mt.fatal {
+			t.Fatal("expected RequireDeepEqual to fail fatally")
+		}
+
 		assertMessageLineContains(t, mt.message, "expected:", "[]int(nil)")
 		assertMessageLineContains(t, mt.message, "actual:", "[]int{}")
 	})
@@ -1118,7 +1141,10 @@ func TestMapEqual(t *testing.T) {
 		testastic.MapEqual(mt, map[string]int{"a": 1}, map[string]int{"a": 1, "b": 2})
 
 		// then: the test fails reporting both maps and their lengths
-		testastic.RequireTrue(t, mt.failed)
+		if !mt.failed {
+			t.Fatal("expected MapEqual to fail")
+		}
+
 		assertMessageLineContains(t, mt.message, "expected:", "(len 1)")
 		assertMessageLineContains(t, mt.message, "actual:", "(len 2)")
 	})
@@ -1133,8 +1159,13 @@ func TestMapEqual(t *testing.T) {
 		testastic.MapEqual(mt, map[string]int{"a": 1}, map[string]int{"a": 2})
 
 		// then: the test fails reporting the differing key and values
-		testastic.RequireTrue(t, mt.failed)
-		testastic.Contains(t, mt.message, `diff at key "a":`)
+		if !mt.failed {
+			t.Fatal("expected MapEqual to fail")
+		}
+
+		if !strings.Contains(mt.message, `diff at key "a":`) {
+			t.Errorf("expected diff at key \"a\" in message:\n%s", mt.message)
+		}
 	})
 
 	t.Run("fail missing and unexpected single key deterministically", func(t *testing.T) {
@@ -1149,7 +1180,11 @@ func TestMapEqual(t *testing.T) {
 		for range 20 {
 			mt := &mockT{}
 			testastic.MapEqual(mt, expected, actual)
-			testastic.RequireTrue(t, mt.failed)
+
+			if !mt.failed {
+				t.Fatal("expected MapEqual to fail")
+			}
+
 			assertMessageLineContains(t, mt.message, "missing key:", `"a"`)
 			assertMessageLineContains(t, mt.message, "unexpected key:", `"b"`)
 		}
@@ -1167,7 +1202,11 @@ func TestMapEqual(t *testing.T) {
 		for range 20 {
 			mt := &mockT{}
 			testastic.MapEqual(mt, expected, actual)
-			testastic.RequireTrue(t, mt.failed)
+
+			if !mt.failed {
+				t.Fatal("expected MapEqual to fail")
+			}
+
 			assertMessageLineContains(t, mt.message, "missing keys:", `"b", "d"`)
 			assertMessageLineContains(t, mt.message, "unexpected keys:", `"c", "e"`)
 		}
@@ -1183,7 +1222,10 @@ func TestMapEqual(t *testing.T) {
 		testastic.RequireMapEqual(mt, map[string]int{"a": 1}, map[string]int{"b": 1})
 
 		// then: the assertion fails fatally reporting both missing and unexpected keys
-		testastic.RequireTrue(t, mt.fatal)
+		if !mt.fatal {
+			t.Fatal("expected RequireMapEqual to fail fatally")
+		}
+
 		assertMessageLineContains(t, mt.message, "missing key:", `"a"`)
 		assertMessageLineContains(t, mt.message, "unexpected key:", `"b"`)
 	})
@@ -1200,8 +1242,14 @@ func TestMapEqual(t *testing.T) {
 		for range 20 {
 			mt := &mockT{}
 			testastic.MapEqual(mt, expected, actual)
-			testastic.RequireTrue(t, mt.failed)
-			testastic.Contains(t, mt.message, `diff at key "a":`)
+
+			if !mt.failed {
+				t.Fatal("expected MapEqual to fail")
+			}
+
+			if !strings.Contains(mt.message, `diff at key "a":`) {
+				t.Errorf("expected diff at key \"a\" in message:\n%s", mt.message)
+			}
 		}
 	})
 
@@ -1224,14 +1272,25 @@ func TestMapEqual(t *testing.T) {
 		for range 20 {
 			mtAny := &mockT{}
 			testastic.MapEqual(mtAny, expectedAny, actualAny)
-			testastic.RequireTrue(t, mtAny.failed)
-			testastic.Contains(t, mtAny.message, "10")
-			testastic.Contains(t, mtAny.message, "11")
+
+			if !mtAny.failed {
+				t.Fatal("expected MapEqual to fail for map[any]int")
+			}
+
+			if !strings.Contains(mtAny.message, "10") || !strings.Contains(mtAny.message, "11") {
+				t.Errorf("expected 10 and 11 in message:\n%s", mtAny.message)
+			}
 
 			mtStruct := &mockT{}
 			testastic.MapEqual(mtStruct, expectedStruct, actualStruct)
-			testastic.RequireTrue(t, mtStruct.failed)
-			testastic.Contains(t, mtStruct.message, "10")
+
+			if !mtStruct.failed {
+				t.Fatal("expected MapEqual to fail for map[pair]int")
+			}
+
+			if !strings.Contains(mtStruct.message, "10") {
+				t.Errorf("expected 10 in message:\n%s", mtStruct.message)
+			}
 		}
 	})
 }
@@ -1282,10 +1341,21 @@ func TestErrorAs(t *testing.T) {
 		testastic.RequireErrorAs(t, err, &reqTarget)
 
 		// then: both targets are populated with the matched error
-		testastic.RequireNotNil(t, target)
-		testastic.Equal(t, "something failed", target.msg)
-		testastic.RequireNotNil(t, reqTarget)
-		testastic.Equal(t, "something failed", reqTarget.msg)
+		if target == nil {
+			t.Fatal("expected ErrorAs target to be non-nil")
+		}
+
+		if target.msg != "something failed" {
+			t.Errorf("got target.msg=%q, want %q", target.msg, "something failed")
+		}
+
+		if reqTarget == nil {
+			t.Fatal("expected RequireErrorAs target to be non-nil")
+		}
+
+		if reqTarget.msg != "something failed" {
+			t.Errorf("got reqTarget.msg=%q, want %q", reqTarget.msg, "something failed")
+		}
 	})
 
 	t.Run("pass with arbitrary interface target", func(t *testing.T) {
@@ -1301,10 +1371,21 @@ func TestErrorAs(t *testing.T) {
 		testastic.RequireErrorAs(t, err, &reqTarget)
 
 		// then: both targets are populated with the matching interface implementation
-		testastic.RequireNotNil(t, target)
-		testastic.True(t, target.Timeout())
-		testastic.RequireNotNil(t, reqTarget)
-		testastic.True(t, reqTarget.Timeout())
+		if target == nil {
+			t.Fatal("expected ErrorAs interface target to be non-nil")
+		}
+
+		if !target.Timeout() {
+			t.Error("expected target.Timeout() to be true")
+		}
+
+		if reqTarget == nil {
+			t.Fatal("expected RequireErrorAs interface target to be non-nil")
+		}
+
+		if !reqTarget.Timeout() {
+			t.Error("expected reqTarget.Timeout() to be true")
+		}
 	})
 
 	t.Run("fail with unsatisfied interface target is an assertion failure", func(t *testing.T) {
@@ -1323,13 +1404,29 @@ func TestErrorAs(t *testing.T) {
 		testastic.RequireErrorAs(reqMT, plainErr, &target)
 
 		// then: ErrorAs fails non-fatally and RequireErrorAs fails fatally with assertion output
-		testastic.True(t, mt.failed)
-		testastic.False(t, mt.fatal)
-		testastic.Contains(t, mt.message, "error assignable to")
+		if !mt.failed {
+			t.Error("expected ErrorAs to fail")
+		}
 
-		testastic.True(t, reqMT.failed)
-		testastic.True(t, reqMT.fatal)
-		testastic.Contains(t, reqMT.message, "error assignable to")
+		if mt.fatal {
+			t.Error("expected ErrorAs failure to be non-fatal")
+		}
+
+		if !strings.Contains(mt.message, "error assignable to") {
+			t.Errorf("expected 'error assignable to' in message:\n%s", mt.message)
+		}
+
+		if !reqMT.failed {
+			t.Error("expected RequireErrorAs to fail")
+		}
+
+		if !reqMT.fatal {
+			t.Error("expected RequireErrorAs failure to be fatal")
+		}
+
+		if !strings.Contains(reqMT.message, "error assignable to") {
+			t.Errorf("expected 'error assignable to' in message:\n%s", reqMT.message)
+		}
 	})
 
 	t.Run("invalid target fails fatally without panicking", func(t *testing.T) {
@@ -1403,10 +1500,21 @@ func TestErrorAs(t *testing.T) {
 
 				// then: every call fails fatally with a clear misuse message instead of panicking
 				for _, got := range []*mockT{mt, reqMT, nilErrMT} {
-					testastic.True(t, got.failed)
-					testastic.True(t, got.fatal)
-					testastic.Contains(t, got.message, "ErrorAs")
-					testastic.Contains(t, got.message, tc.wantSubstr)
+					if !got.failed {
+						t.Error("expected ErrorAs misuse to fail")
+					}
+
+					if !got.fatal {
+						t.Error("expected ErrorAs misuse to be fatal")
+					}
+
+					if !strings.Contains(got.message, "ErrorAs") {
+						t.Errorf("expected 'ErrorAs' in message:\n%s", got.message)
+					}
+
+					if !strings.Contains(got.message, tc.wantSubstr) {
+						t.Errorf("expected %q in message:\n%s", tc.wantSubstr, got.message)
+					}
 				}
 			})
 		}
@@ -1425,11 +1533,21 @@ func TestErrorAs(t *testing.T) {
 		testastic.RequireErrorAs(reqMT, err, new(int), testastic.WithMessagef("step %d", 2))
 
 		// then: both fatal misuse messages include the custom message text
-		testastic.True(t, mt.fatal)
-		testastic.Contains(t, mt.message, "\n    message:  lookup path error")
+		if !mt.fatal {
+			t.Error("expected ErrorAs invalid target to fail fatally")
+		}
 
-		testastic.True(t, reqMT.fatal)
-		testastic.Contains(t, reqMT.message, "\n    message:  step 2")
+		if !strings.Contains(mt.message, "\n    message:  lookup path error") {
+			t.Errorf("expected custom message in ErrorAs output:\n%s", mt.message)
+		}
+
+		if !reqMT.fatal {
+			t.Error("expected RequireErrorAs invalid target to fail fatally")
+		}
+
+		if !strings.Contains(reqMT.message, "\n    message:  step 2") {
+			t.Errorf("expected custom message in RequireErrorAs output:\n%s", reqMT.message)
+		}
 	})
 }
 
@@ -1500,8 +1618,13 @@ func TestPanics(t *testing.T) {
 		testastic.Panics(mt, nil)
 
 		// then: it fails fatally instead of passing on nil dereference
-		testastic.True(t, mt.fatal)
-		testastic.Contains(t, mt.message, "fn must not be nil")
+		if !mt.fatal {
+			t.Error("expected Panics with nil fn to fail fatally")
+		}
+
+		if !strings.Contains(mt.message, "fn must not be nil") {
+			t.Errorf("expected 'fn must not be nil' in message:\n%s", mt.message)
+		}
 	})
 }
 
@@ -1529,8 +1652,13 @@ func TestNotPanics(t *testing.T) {
 		})
 
 		// then: the test fails and includes the recovered value
-		testastic.True(t, mt.failed)
-		testastic.Contains(t, mt.message, "boom")
+		if !mt.failed {
+			t.Error("expected NotPanics to fail")
+		}
+
+		if !strings.Contains(mt.message, "boom") {
+			t.Errorf("expected recovered panic value in message:\n%s", mt.message)
+		}
 	})
 
 	t.Run("nil function fails fatally", func(t *testing.T) {
@@ -1543,8 +1671,13 @@ func TestNotPanics(t *testing.T) {
 		testastic.NotPanics(mt, nil)
 
 		// then: it fails fatally with caller misuse error
-		testastic.True(t, mt.fatal)
-		testastic.Contains(t, mt.message, "fn must not be nil")
+		if !mt.fatal {
+			t.Error("expected NotPanics with nil fn to fail fatally")
+		}
+
+		if !strings.Contains(mt.message, "fn must not be nil") {
+			t.Errorf("expected 'fn must not be nil' in message:\n%s", mt.message)
+		}
 	})
 }
 

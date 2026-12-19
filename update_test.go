@@ -143,20 +143,33 @@ func TestUpdateExpectedFile(t *testing.T) {
 		// given: an existing expected YAML file and malformed actual YAML
 		path := filepath.Join(t.TempDir(), "expected.yaml")
 		original := "name: Alice\n"
-		RequireNoError(t, os.WriteFile(path, []byte(original), 0o600))
+
+		writeErr := os.WriteFile(path, []byte(original), 0o600)
+		if writeErr != nil {
+			t.Fatalf("failed to write expected YAML: %v", writeErr)
+		}
 
 		expected, parseErr := parseExpectedYAMLString(original, matcherCompileOptions{})
-		RequireNoError(t, parseErr)
+		if parseErr != nil {
+			t.Fatalf("failed to parse expected YAML: %v", parseErr)
+		}
 
 		// when: calling updateExpectedYAMLFile with invalid YAML
 		err := updateExpectedYAMLFile(path, []byte("name: [unclosed\n"), expected, &config{})
 
 		// then: an error is returned and the existing file is unchanged
-		Error(t, err)
+		if err == nil {
+			t.Error("expected error for invalid actual YAML")
+		}
 
 		content, readErr := os.ReadFile(path)
-		RequireNoError(t, readErr)
-		Equal(t, original, string(content))
+		if readErr != nil {
+			t.Fatalf("failed to read expected YAML: %v", readErr)
+		}
+
+		if string(content) != original {
+			t.Errorf("got content %q, want %q", string(content), original)
+		}
 	})
 }
 

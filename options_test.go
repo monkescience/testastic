@@ -42,10 +42,10 @@ func TestWithMessageAndWithMessagef_DocumentAssertions(t *testing.T) {
 		htmlPath := filepath.Join(dir, "expected.html")
 		filePath := filepath.Join(dir, "expected.txt")
 
-		testastic.RequireNoError(t, os.WriteFile(jsonPath, []byte(`{"v": 1}`), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(yamlPath, []byte("v: 1\n"), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(htmlPath, []byte("<p>a</p>"), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(filePath, []byte("a\n"), 0o600))
+		writeTestFile(t, jsonPath, `{"v": 1}`)
+		writeTestFile(t, yamlPath, "v: 1\n")
+		writeTestFile(t, htmlPath, "<p>a</p>")
+		writeTestFile(t, filePath, "a\n")
 
 		mtJSON := &mockT{}
 		mtYAML := &mockT{}
@@ -62,12 +62,29 @@ func TestWithMessageAndWithMessagef_DocumentAssertions(t *testing.T) {
 		testastic.RequireFile(mtFile, filePath, "b\n", testastic.WithMessage("file context"))
 
 		// then: each header contains its formatted message and RequireFile fails fatally
-		testastic.Contains(t, mtJSON.message, "AssertJSON ("+jsonPath+"): json case 1")
-		testastic.Contains(t, mtYAML.message, "AssertYAML ("+yamlPath+"): yaml 100% literal")
-		testastic.Contains(t, mtHTML.message, "AssertHTML ("+htmlPath+"): html case 2")
-		testastic.NotContains(t, mtHTML.message, "overwritten")
-		testastic.True(t, mtFile.fatal)
-		testastic.Contains(t, mtFile.message, "AssertFile ("+filePath+"): file context")
+		if !strings.Contains(mtJSON.message, "AssertJSON ("+jsonPath+"): json case 1") {
+			t.Errorf("unexpected JSON message:\n%s", mtJSON.message)
+		}
+
+		if !strings.Contains(mtYAML.message, "AssertYAML ("+yamlPath+"): yaml 100% literal") {
+			t.Errorf("unexpected YAML message:\n%s", mtYAML.message)
+		}
+
+		if !strings.Contains(mtHTML.message, "AssertHTML ("+htmlPath+"): html case 2") {
+			t.Errorf("unexpected HTML message:\n%s", mtHTML.message)
+		}
+
+		if strings.Contains(mtHTML.message, "overwritten") {
+			t.Errorf("expected overwritten HTML message to be omitted:\n%s", mtHTML.message)
+		}
+
+		if !mtFile.fatal {
+			t.Error("expected RequireFile to fail fatally")
+		}
+
+		if !strings.Contains(mtFile.message, "AssertFile ("+filePath+"): file context") {
+			t.Errorf("unexpected File message:\n%s", mtFile.message)
+		}
 	})
 
 	t.Run("empty message omits suffix in document assertion header", func(t *testing.T) {
@@ -75,7 +92,7 @@ func TestWithMessageAndWithMessagef_DocumentAssertions(t *testing.T) {
 
 		// given: an expected JSON file and an empty WithMessage option
 		path := filepath.Join(t.TempDir(), "expected.json")
-		testastic.RequireNoError(t, os.WriteFile(path, []byte(`{"v": 1}`), 0o600))
+		writeTestFile(t, path, `{"v": 1}`)
 
 		mt := &mockT{}
 
@@ -86,9 +103,17 @@ func TestWithMessageAndWithMessagef_DocumentAssertions(t *testing.T) {
 		)
 
 		// then: the header has no trailing colon or message text
-		testastic.True(t, mt.failed)
-		testastic.Contains(t, mt.message, "AssertJSON ("+path+")\n")
-		testastic.NotContains(t, mt.message, "earlier")
+		if !mt.failed {
+			t.Error("expected AssertJSON to fail")
+		}
+
+		if !strings.Contains(mt.message, "AssertJSON ("+path+")\n") {
+			t.Errorf("expected header without message suffix, got:\n%s", mt.message)
+		}
+
+		if strings.Contains(mt.message, "earlier") {
+			t.Errorf("did not expect overwritten message, got:\n%s", mt.message)
+		}
 	})
 
 	t.Run("go vet flags invalid WithMessagef format arguments", func(t *testing.T) {
@@ -101,9 +126,14 @@ func TestWithMessageAndWithMessagef_DocumentAssertions(t *testing.T) {
 		output, err := cmd.CombinedOutput()
 
 		// then: go vet fails and reports the printf format mismatch
-		testastic.Error(t, err)
-		testastic.Contains(t, string(output), "WithMessagef")
-		testastic.Contains(t, string(output), "format %d")
+		if err == nil {
+			t.Error("expected go vet to fail on invalid WithMessagef format")
+		}
+
+		out := string(output)
+		if !strings.Contains(out, "WithMessagef") || !strings.Contains(out, "format %d") {
+			t.Errorf("expected WithMessagef printf diagnostic, got:\n%s", out)
+		}
 	})
 }
 
@@ -116,7 +146,7 @@ func TestVariadicIgnoreAtOptions(t *testing.T) {
 		// given: an expected JSON file with two arrays whose elements are reordered in actual
 		path := filepath.Join(t.TempDir(), "expected.json")
 		expected := `{"items": [1, 2, 3], "tags": ["a", "b", "c"], "ordered": [10, 20]}`
-		testastic.RequireNoError(t, os.WriteFile(path, []byte(expected), 0o600))
+		writeTestFile(t, path, expected)
 
 		actual := `{"items": [3, 1, 2], "tags": ["c", "a", "b"], "ordered": [10, 20]}`
 
@@ -129,7 +159,10 @@ func TestVariadicIgnoreAtOptions(t *testing.T) {
 			`{"items": [3, 1, 2], "tags": ["c", "a", "b"], "ordered": [20, 10]}`,
 			testastic.IgnoreArrayOrderAt("$.items", "$.tags"),
 		)
-		testastic.True(t, mt.failed)
+
+		if !mt.failed {
+			t.Error("expected unspecified ordered array to fail when reordered")
+		}
 	})
 
 	t.Run("IgnoreChildOrderAt accepts multiple paths", func(t *testing.T) {
@@ -138,7 +171,7 @@ func TestVariadicIgnoreAtOptions(t *testing.T) {
 		// given: expected HTML with two lists whose children are reordered in actual
 		path := filepath.Join(t.TempDir(), "expected.html")
 		expected := `<div><ul><li>a</li><li>b</li></ul><ol><li>1</li><li>2</li></ol></div>`
-		testastic.RequireNoError(t, os.WriteFile(path, []byte(expected), 0o600))
+		writeTestFile(t, path, expected)
 
 		actual := `<div><ul><li>b</li><li>a</li></ul><ol><li>2</li><li>1</li></ol></div>`
 
@@ -155,7 +188,7 @@ func TestVariadicIgnoreAtOptions(t *testing.T) {
 		// given: expected HTML with two differing attributes on distinct elements
 		path := filepath.Join(t.TempDir(), "expected.html")
 		expected := `<div><a id="a1" href="/home">Home</a><span class="old">Text</span></div>`
-		testastic.RequireNoError(t, os.WriteFile(path, []byte(expected), 0o600))
+		writeTestFile(t, path, expected)
 
 		actual := `<div><a id="a2" href="/home">Home</a><span class="new">Text</span></div>`
 
@@ -175,7 +208,7 @@ func TestDocumentInputHandling(t *testing.T) {
 
 		// given: an expected text file and a fmt.Stringer actual value
 		path := filepath.Join(t.TempDir(), "expected.txt")
-		testastic.RequireNoError(t, os.WriteFile(path, []byte("hello from stringer\n"), 0o600))
+		writeTestFile(t, path, "hello from stringer\n")
 
 		actual := &textStringer{content: "hello from stringer\n"}
 
@@ -221,11 +254,17 @@ func TestDocumentInputHandling(t *testing.T) {
 
 				// when: invoking the document assertion with a typed-nil io.Reader
 				// then: it does not panic and fails fatally with a nil io.Reader error
-				testastic.NotPanics(t, func() {
+				assertNoPanic(t, func() {
 					tc.assert(mt)
 				})
-				testastic.True(t, mt.fatal)
-				testastic.Contains(t, mt.message, "nil io.Reader")
+
+				if !mt.fatal {
+					t.Errorf("%s: expected fatal failure for typed-nil io.Reader", tc.name)
+				}
+
+				if !strings.Contains(mt.message, "nil io.Reader") {
+					t.Errorf("%s: expected nil io.Reader error, got:\n%s", tc.name, mt.message)
+				}
 			})
 		}
 	})
@@ -241,14 +280,26 @@ func TestDocumentInputHandling(t *testing.T) {
 
 		// when: passing the typed-nil Stringer to AssertHTML and AssertFile
 		// then: neither panics and both fail fatally with a nil fmt.Stringer error
-		testastic.NotPanics(t, func() {
+		assertNoPanic(t, func() {
 			testastic.AssertHTML(mtHTML, "unused.html", nilStringer)
 			testastic.AssertFile(mtFile, "unused.txt", nilStringer)
 		})
-		testastic.True(t, mtHTML.fatal)
-		testastic.Contains(t, mtHTML.message, "nil fmt.Stringer")
-		testastic.True(t, mtFile.fatal)
-		testastic.Contains(t, mtFile.message, "nil fmt.Stringer")
+
+		if !mtHTML.fatal {
+			t.Error("expected AssertHTML to fail fatally on typed-nil Stringer")
+		}
+
+		if !strings.Contains(mtHTML.message, "nil fmt.Stringer") {
+			t.Errorf("expected nil fmt.Stringer error in AssertHTML, got:\n%s", mtHTML.message)
+		}
+
+		if !mtFile.fatal {
+			t.Error("expected AssertFile to fail fatally on typed-nil Stringer")
+		}
+
+		if !strings.Contains(mtFile.message, "nil fmt.Stringer") {
+			t.Errorf("expected nil fmt.Stringer error in AssertFile, got:\n%s", mtFile.message)
+		}
 	})
 
 	t.Run("nil-slice fmt.Stringer and io.Reader remain valid inputs", func(t *testing.T) {
@@ -259,8 +310,8 @@ func TestDocumentInputHandling(t *testing.T) {
 		filePath := filepath.Join(dir, "empty.txt")
 		htmlPath := filepath.Join(dir, "empty.html")
 
-		testastic.NoError(t, os.WriteFile(filePath, []byte(""), 0o600))
-		testastic.NoError(t, os.WriteFile(htmlPath, []byte(""), 0o600))
+		writeTestFile(t, filePath, "")
+		writeTestFile(t, htmlPath, "")
 
 		var (
 			nilMAC    net.HardwareAddr
@@ -288,10 +339,10 @@ func TestNilOptionsIgnoredAcrossAllFamilies(t *testing.T) {
 		htmlPath := filepath.Join(dir, "doc.html")
 		filePath := filepath.Join(dir, "doc.txt")
 
-		testastic.RequireNoError(t, os.WriteFile(jsonPath, []byte(`{"a": 1}`), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(yamlPath, []byte("a: 1\n"), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(htmlPath, []byte("<p>ok</p>"), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(filePath, []byte("ok\n"), 0o600))
+		writeTestFile(t, jsonPath, `{"a": 1}`)
+		writeTestFile(t, yamlPath, "a: 1\n")
+		writeTestFile(t, htmlPath, "<p>ok</p>")
+		writeTestFile(t, filePath, "ok\n")
 
 		var (
 			nilDocOpt        testastic.DocumentOption
@@ -301,7 +352,7 @@ func TestNilOptionsIgnoredAcrossAllFamilies(t *testing.T) {
 
 		// when: invoking assertions with nil options
 		// then: none panic and all pass
-		testastic.NotPanics(t, func() {
+		assertNoPanic(t, func() {
 			testastic.AssertJSON(t, jsonPath, `{"a": 1}`, nilDocOpt)
 			testastic.AssertYAML(t, yamlPath, "a: 1\n", nilDocOpt)
 			testastic.AssertHTML(t, htmlPath, "<p>ok</p>", nilDocOpt)
@@ -334,8 +385,13 @@ func TestNilOptionsIgnoredAcrossAllFamilies(t *testing.T) {
 		proc.Stop()
 
 		// then: all succeed without panicking
-		testastic.Equal(t, 0, res.ExitCode)
-		testastic.Equal(t, "ok", strings.TrimSpace(res.Stdout))
+		if res.ExitCode != 0 {
+			t.Errorf("got exit code %d, want 0", res.ExitCode)
+		}
+
+		if got := strings.TrimSpace(res.Stdout); got != "ok" {
+			t.Errorf("got stdout %q, want %q", got, "ok")
+		}
 	})
 }
 
@@ -357,10 +413,10 @@ func TestDisableMatchersAndWithDelimiters(t *testing.T) {
 		htmlContent := `<p>{{ user.name }}</p>`
 		fileContent := "sha=${{ github.sha }}\n"
 
-		testastic.RequireNoError(t, os.WriteFile(jsonPath, []byte(jsonContent), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(yamlPath, []byte(yamlContent), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(htmlPath, []byte(htmlContent), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(filePath, []byte(fileContent), 0o600))
+		writeTestFile(t, jsonPath, jsonContent)
+		writeTestFile(t, yamlPath, yamlContent)
+		writeTestFile(t, htmlPath, htmlContent)
+		writeTestFile(t, filePath, fileContent)
 
 		// when: asserting each format with DisableMatchers
 		// then: literal {{...}} text compares verbatim without matcher errors
@@ -380,14 +436,10 @@ func TestDisableMatchersAndWithDelimiters(t *testing.T) {
 		htmlPath := filepath.Join(dir, "expected.html")
 		filePath := filepath.Join(dir, "expected.txt")
 
-		testastic.RequireNoError(t, os.WriteFile(jsonPath,
-			[]byte(`{"ref": "${{ github.ref }}", "id": "[[anyUUID]]", "status": "old"}`), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(yamlPath,
-			[]byte("ref: '${{ github.ref }}'\nid: [[anyUUID]]\nstatus: old\n"), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(htmlPath,
-			[]byte(`<div><span>{{ user.name }}</span><p>[[anyInt]]</p><em>old</em></div>`), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(filePath,
-			[]byte("ref=${{ github.ref }}\nid=[[anyUUID]]\nstatus=old\n"), 0o600))
+		writeTestFile(t, jsonPath, `{"ref": "${{ github.ref }}", "id": "[[anyUUID]]", "status": "old"}`)
+		writeTestFile(t, yamlPath, "ref: '${{ github.ref }}'\nid: [[anyUUID]]\nstatus: old\n")
+		writeTestFile(t, htmlPath, `<div><span>{{ user.name }}</span><p>[[anyInt]]</p><em>old</em></div>`)
+		writeTestFile(t, filePath, "ref=${{ github.ref }}\nid=[[anyUUID]]\nstatus=old\n")
 
 		delimOpt := testastic.WithDelimiters("[[", "]]")
 		uuid := "550e8400-e29b-41d4-a716-446655440000"
@@ -423,10 +475,22 @@ func TestDisableMatchersAndWithDelimiters(t *testing.T) {
 			{path: filePath, matcher: "[[anyUUID]]", literal: "${{ github.ref }}"},
 		} {
 			content, err := os.ReadFile(tc.path)
-			testastic.RequireNoError(t, err)
-			testastic.Contains(t, string(content), tc.matcher)
-			testastic.Contains(t, string(content), tc.literal)
-			testastic.Contains(t, string(content), "new")
+			if err != nil {
+				t.Fatalf("failed to read %s: %v", tc.path, err)
+			}
+
+			got := string(content)
+			if !strings.Contains(got, tc.matcher) {
+				t.Errorf("%s: expected matcher %q, got:\n%s", tc.path, tc.matcher, got)
+			}
+
+			if !strings.Contains(got, tc.literal) {
+				t.Errorf("%s: expected literal %q, got:\n%s", tc.path, tc.literal, got)
+			}
+
+			if !strings.Contains(got, "new") {
+				t.Errorf("%s: expected updated value 'new', got:\n%s", tc.path, got)
+			}
 		}
 
 		// when: re-asserting the updated files with WithDelimiters
@@ -447,8 +511,7 @@ func TestDisableMatchersAndWithDelimiters(t *testing.T) {
 
 		// given: an expected YAML file containing literal template syntax and an outdated field
 		path := filepath.Join(t.TempDir(), "helm.yaml")
-		testastic.RequireNoError(t, os.WriteFile(path,
-			[]byte("name: '{{ .Values.name }}'\nversion: old\n"), 0o600))
+		writeTestFile(t, path, "name: '{{ .Values.name }}'\nversion: old\n")
 
 		actual := "name: '{{ .Values.name }}'\nversion: new\n"
 
@@ -458,9 +521,14 @@ func TestDisableMatchersAndWithDelimiters(t *testing.T) {
 
 		// then: the literal braces remain quoted as valid YAML and preserved verbatim
 		content, err := os.ReadFile(path)
-		testastic.RequireNoError(t, err)
-		testastic.Contains(t, string(content), "{{ .Values.name }}")
-		testastic.Contains(t, string(content), "version: new")
+		if err != nil {
+			t.Fatalf("failed to read updated YAML: %v", err)
+		}
+
+		got := string(content)
+		if !strings.Contains(got, "{{ .Values.name }}") || !strings.Contains(got, "version: new") {
+			t.Errorf("unexpected updated YAML:\n%s", got)
+		}
 	})
 
 	t.Run("WithDelimiters rejects empty delimiters fatally", func(t *testing.T) {
@@ -468,7 +536,7 @@ func TestDisableMatchersAndWithDelimiters(t *testing.T) {
 
 		// given: an expected JSON file and empty open or close delimiters
 		path := filepath.Join(t.TempDir(), "expected.json")
-		testastic.RequireNoError(t, os.WriteFile(path, []byte(`{"a": 1}`), 0o600))
+		writeTestFile(t, path, `{"a": 1}`)
 
 		mtOpen := &mockT{}
 		mtClose := &mockT{}
@@ -478,10 +546,15 @@ func TestDisableMatchersAndWithDelimiters(t *testing.T) {
 		testastic.AssertJSON(mtClose, path, `{"a": 1}`, testastic.WithDelimiters("[[", ""))
 
 		// then: both fail fatally with an invalid delimiter error
-		testastic.True(t, mtOpen.fatal)
-		testastic.Contains(t, mtOpen.message, "delimiters must not be empty")
-		testastic.True(t, mtClose.fatal)
-		testastic.Contains(t, mtClose.message, "delimiters must not be empty")
+		for _, mt := range []*mockT{mtOpen, mtClose} {
+			if !mt.fatal {
+				t.Error("expected empty delimiter to fail fatally")
+			}
+
+			if !strings.Contains(mt.message, "delimiters must not be empty") {
+				t.Errorf("expected empty delimiter error, got:\n%s", mt.message)
+			}
+		}
 	})
 }
 
@@ -493,7 +566,7 @@ func TestHTMLPathOptionsAndIgnoreFieldsRestrictions(t *testing.T) {
 
 		// given: an expected HTML file
 		path := filepath.Join(t.TempDir(), "expected.html")
-		testastic.RequireNoError(t, os.WriteFile(path, []byte(`<p>ok</p>`), 0o600))
+		writeTestFile(t, path, `<p>ok</p>`)
 
 		mt := &mockT{}
 
@@ -501,8 +574,13 @@ func TestHTMLPathOptionsAndIgnoreFieldsRestrictions(t *testing.T) {
 		testastic.AssertHTML(mt, path, `<p>ok</p>`, testastic.IgnoreFields("p"))
 
 		// then: it fails fatally as an unsupported option
-		testastic.True(t, mt.fatal)
-		testastic.Contains(t, mt.message, "unsupported options for AssertHTML: IgnoreFields")
+		if !mt.fatal {
+			t.Error("expected IgnoreFields on AssertHTML to fail fatally")
+		}
+
+		if !strings.Contains(mt.message, "unsupported options for AssertHTML: IgnoreFields") {
+			t.Errorf("expected unsupported IgnoreFields message, got:\n%s", mt.message)
+		}
 	})
 
 	t.Run("IgnoreElementAt is rejected on non-HTML assertions", func(t *testing.T) {
@@ -514,9 +592,9 @@ func TestHTMLPathOptionsAndIgnoreFieldsRestrictions(t *testing.T) {
 		yamlPath := filepath.Join(dir, "a.yaml")
 		filePath := filepath.Join(dir, "a.txt")
 
-		testastic.RequireNoError(t, os.WriteFile(jsonPath, []byte(`{"a":1}`), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(yamlPath, []byte("a: 1\n"), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(filePath, []byte("a\n"), 0o600))
+		writeTestFile(t, jsonPath, `{"a":1}`)
+		writeTestFile(t, yamlPath, "a: 1\n")
+		writeTestFile(t, filePath, "a\n")
 
 		mtJSON := &mockT{}
 		mtYAML := &mockT{}
@@ -529,8 +607,13 @@ func TestHTMLPathOptionsAndIgnoreFieldsRestrictions(t *testing.T) {
 
 		// then: all fail fatally as unsupported options
 		for _, mt := range []*mockT{mtJSON, mtYAML, mtFile} {
-			testastic.True(t, mt.fatal)
-			testastic.Contains(t, mt.message, "IgnoreElementAt")
+			if !mt.fatal {
+				t.Error("expected IgnoreElementAt on non-HTML assertion to fail fatally")
+			}
+
+			if !strings.Contains(mt.message, "IgnoreElementAt") {
+				t.Errorf("expected IgnoreElementAt in unsupported error, got:\n%s", mt.message)
+			}
 		}
 	})
 
@@ -539,8 +622,7 @@ func TestHTMLPathOptionsAndIgnoreFieldsRestrictions(t *testing.T) {
 
 		// given: expected HTML with two sibling spans
 		path := filepath.Join(t.TempDir(), "siblings.html")
-		testastic.RequireNoError(t, os.WriteFile(path,
-			[]byte(`<div><span id="a">first</span><span id="b">second</span></div>`), 0o600))
+		writeTestFile(t, path, `<div><span id="a">first</span><span id="b">second</span></div>`)
 
 		// when: ignoring only the second span's element or attribute by index [1]
 		// then: differences at index [1] are ignored
@@ -561,7 +643,9 @@ func TestHTMLPathOptionsAndIgnoreFieldsRestrictions(t *testing.T) {
 		)
 
 		// then: index 0 still fails strictly
-		testastic.True(t, mt.failed)
+		if !mt.failed {
+			t.Error("expected index 0 difference to fail strictly")
+		}
 	})
 
 	t.Run("IgnoreChildOrderAt cascades to descendant HTML elements", func(t *testing.T) {
@@ -569,8 +653,7 @@ func TestHTMLPathOptionsAndIgnoreFieldsRestrictions(t *testing.T) {
 
 		// given: expected HTML with a nested list under an ignored-order parent container
 		path := filepath.Join(t.TempDir(), "nested.html")
-		testastic.RequireNoError(t, os.WriteFile(path,
-			[]byte(`<section><div><ul><li>one</li><li>two</li></ul></div></section>`), 0o600))
+		writeTestFile(t, path, `<section><div><ul><li>one</li><li>two</li></ul></div></section>`)
 
 		actual := `<section><div><ul><li>two</li><li>one</li></ul></div></section>`
 
@@ -587,10 +670,8 @@ func TestHTMLPathOptionsAndIgnoreFieldsRestrictions(t *testing.T) {
 		jsonPath := filepath.Join(dir, "k8s.json")
 		yamlPath := filepath.Join(dir, "k8s.yaml")
 
-		testastic.RequireNoError(t, os.WriteFile(jsonPath,
-			[]byte(`{"labels":{"app.kubernetes.io/version":"1.0"},"status":"old"}`), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(yamlPath,
-			[]byte("labels:\n  app.kubernetes.io/version: \"1.0\"\nstatus: old\n"), 0o600))
+		writeTestFile(t, jsonPath, `{"labels":{"app.kubernetes.io/version":"1.0"},"status":"old"}`)
+		writeTestFile(t, yamlPath, "labels:\n  app.kubernetes.io/version: \"1.0\"\nstatus: old\n")
 
 		mtJSON := &mockT{}
 		mtYAML := &mockT{}
@@ -606,13 +687,29 @@ func TestHTMLPathOptionsAndIgnoreFieldsRestrictions(t *testing.T) {
 		)
 
 		// then: both fail on status and exclude the ignored dotted field from the diff
-		testastic.True(t, mtJSON.failed)
-		testastic.NotContains(t, mtJSON.message, "app.kubernetes.io/version")
-		testastic.Contains(t, mtJSON.message, "new")
+		if !mtJSON.failed {
+			t.Error("expected AssertJSON to fail on status")
+		}
 
-		testastic.True(t, mtYAML.failed)
-		testastic.NotContains(t, mtYAML.message, "app.kubernetes.io/version")
-		testastic.Contains(t, mtYAML.message, "new")
+		if strings.Contains(mtJSON.message, "app.kubernetes.io/version") {
+			t.Errorf("did not expect ignored dotted key in JSON diff:\n%s", mtJSON.message)
+		}
+
+		if !strings.Contains(mtJSON.message, "new") {
+			t.Errorf("expected status mismatch in JSON diff:\n%s", mtJSON.message)
+		}
+
+		if !mtYAML.failed {
+			t.Error("expected AssertYAML to fail on status")
+		}
+
+		if strings.Contains(mtYAML.message, "app.kubernetes.io/version") {
+			t.Errorf("did not expect ignored dotted key in YAML diff:\n%s", mtYAML.message)
+		}
+
+		if !strings.Contains(mtYAML.message, "new") {
+			t.Errorf("expected status mismatch in YAML diff:\n%s", mtYAML.message)
+		}
 
 		// when: status matches and only the dotted key differs
 		// then: both assertions pass
@@ -634,10 +731,8 @@ func TestHTMLPathOptionsAndIgnoreFieldsRestrictions(t *testing.T) {
 		jsonPath := filepath.Join(dir, "dotted.json")
 		yamlPath := filepath.Join(dir, "dotted.yaml")
 
-		testastic.RequireNoError(t, os.WriteFile(jsonPath,
-			[]byte(`{"labels":{"app.version":"1.0","version":"a"}}`), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(yamlPath,
-			[]byte("labels:\n  app.version: \"1.0\"\n  version: a\n"), 0o600))
+		writeTestFile(t, jsonPath, `{"labels":{"app.version":"1.0","version":"a"}}`)
+		writeTestFile(t, yamlPath, "labels:\n  app.version: \"1.0\"\n  version: a\n")
 
 		mtJSON := &mockT{}
 		mtYAML := &mockT{}
@@ -653,9 +748,20 @@ func TestHTMLPathOptionsAndIgnoreFieldsRestrictions(t *testing.T) {
 		)
 
 		// then: both fail on the "app.version" mismatch rather than ignoring it
-		testastic.True(t, mtJSON.failed)
-		testastic.Contains(t, mtJSON.message, "app.version")
-		testastic.True(t, mtYAML.failed)
-		testastic.Contains(t, mtYAML.message, "app.version")
+		if !mtJSON.failed {
+			t.Error("expected AssertJSON to fail on app.version")
+		}
+
+		if !strings.Contains(mtJSON.message, "app.version") {
+			t.Errorf("expected app.version in JSON diff:\n%s", mtJSON.message)
+		}
+
+		if !mtYAML.failed {
+			t.Error("expected AssertYAML to fail on app.version")
+		}
+
+		if !strings.Contains(mtYAML.message, "app.version") {
+			t.Errorf("expected app.version in YAML diff:\n%s", mtYAML.message)
+		}
 	})
 }

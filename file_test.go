@@ -531,21 +531,28 @@ func TestAssertFile_UpdatePreservesMatchers(t *testing.T) {
 		testastic.AssertFile(mt, expectedFile, actual, testastic.Update())
 
 		// then: matching inline matchers are preserved and accept new dynamic values
-		testastic.RequireFalse(t, mt.failed, testastic.WithMessagef("update should succeed: %s", mt.message))
+		if mt.failed {
+			t.Fatalf("update should succeed: %s", mt.message)
+		}
 
 		content, err := os.ReadFile(expectedFile)
-		testastic.RequireNoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to read updated expected file: %v", err)
+		}
 
 		want := "id: {{anyUUID}}\norder: {{regex `ORD-[0-9]{4}`}}\nstatus: active\n"
-		testastic.Equal(t, want, string(content))
+		if string(content) != want {
+			t.Errorf("got content %q, want %q", string(content), want)
+		}
 
 		verify := &mockT{}
 		testastic.AssertFile(verify, expectedFile,
 			"id: 123e4567-e89b-12d3-a456-426614174000\norder: ORD-9999\nstatus: active\n",
 		)
-		testastic.False(t, verify.failed,
-			testastic.WithMessagef("updated file should match new dynamic values: %s", verify.message),
-		)
+
+		if verify.failed {
+			t.Errorf("updated file should match new dynamic values: %s", verify.message)
+		}
 	})
 
 	t.Run("preserves matcher lines shifted by inserted lines", func(t *testing.T) {
@@ -562,13 +569,19 @@ func TestAssertFile_UpdatePreservesMatchers(t *testing.T) {
 		testastic.AssertFile(mt, expectedFile, actual, testastic.Update())
 
 		// then: the shifted matcher line is preserved at its new position
-		testastic.RequireFalse(t, mt.failed, testastic.WithMessagef("update should succeed: %s", mt.message))
+		if mt.failed {
+			t.Fatalf("update should succeed: %s", mt.message)
+		}
 
 		content, err := os.ReadFile(expectedFile)
-		testastic.RequireNoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to read updated expected file: %v", err)
+		}
 
 		want := "header: v2\nid: {{anyUUID}}\nstatus: ready\n"
-		testastic.Equal(t, want, string(content))
+		if string(content) != want {
+			t.Errorf("got content %q, want %q", string(content), want)
+		}
 	})
 
 	t.Run("replaces stale matcher that no longer matches actual", func(t *testing.T) {
@@ -583,17 +596,25 @@ func TestAssertFile_UpdatePreservesMatchers(t *testing.T) {
 		testastic.AssertFile(mt, expectedFile, actual, testastic.Update())
 
 		// then: the stale matcher is replaced so the updated file passes immediately
-		testastic.RequireFalse(t, mt.failed, testastic.WithMessagef("update should succeed: %s", mt.message))
+		if mt.failed {
+			t.Fatalf("update should succeed: %s", mt.message)
+		}
 
 		content, err := os.ReadFile(expectedFile)
-		testastic.RequireNoError(t, err)
-		testastic.Equal(t, actual, string(content))
+		if err != nil {
+			t.Fatalf("failed to read updated expected file: %v", err)
+		}
+
+		if string(content) != actual {
+			t.Errorf("got content %q, want %q", string(content), actual)
+		}
 
 		verify := &mockT{}
 		testastic.AssertFile(verify, expectedFile, actual)
-		testastic.False(t, verify.failed,
-			testastic.WithMessagef("updated file should pass immediately: %s", verify.message),
-		)
+
+		if verify.failed {
+			t.Errorf("updated file should pass immediately: %s", verify.message)
+		}
 	})
 
 	t.Run("does not overwrite earlier literal lines when a later matcher changes or disappears", func(t *testing.T) {
@@ -634,11 +655,18 @@ func TestAssertFile_UpdatePreservesMatchers(t *testing.T) {
 				testastic.AssertFile(mt, expectedFile, tc.actual, testastic.Update())
 
 				// then: the unchanged literal line remains literal rather than adopting the matcher
-				testastic.RequireFalse(t, mt.failed, testastic.WithMessagef("update should succeed: %s", mt.message))
+				if mt.failed {
+					t.Fatalf("update should succeed: %s", mt.message)
+				}
 
 				content, err := os.ReadFile(expectedFile)
-				testastic.RequireNoError(t, err)
-				testastic.Equal(t, tc.actual, string(content))
+				if err != nil {
+					t.Fatalf("failed to read updated expected file: %v", err)
+				}
+
+				if string(content) != tc.actual {
+					t.Errorf("got content %q, want %q", string(content), tc.actual)
+				}
 			})
 		}
 	})
@@ -679,11 +707,18 @@ func TestAssertFile_UpdatePreservesMatchers(t *testing.T) {
 				testastic.AssertFile(mt, expectedFile, tc.actual, testastic.Update())
 
 				// then: all original matchers are preserved at their aligned positions
-				testastic.RequireFalse(t, mt.failed, testastic.WithMessagef("update should succeed: %s", mt.message))
+				if mt.failed {
+					t.Fatalf("update should succeed: %s", mt.message)
+				}
 
 				content, err := os.ReadFile(expectedFile)
-				testastic.RequireNoError(t, err)
-				testastic.Equal(t, tc.want, string(content))
+				if err != nil {
+					t.Fatalf("failed to read updated expected file: %v", err)
+				}
+
+				if string(content) != tc.want {
+					t.Errorf("got content %q, want %q", string(content), tc.want)
+				}
 			})
 		}
 	})
@@ -703,10 +738,18 @@ func TestAssertFile_UpdatePreservesMatchers(t *testing.T) {
 		testastic.AssertFile(mt, expectedFile, actual, testastic.Update())
 
 		// then: the linear fallback preserves the in-place matcher and updates the changed tail
-		testastic.RequireFalse(t, mt.failed, testastic.WithMessagef("update should succeed: %s", mt.message))
+		if mt.failed {
+			t.Fatalf("update should succeed: %s", mt.message)
+		}
 
 		content, err := os.ReadFile(expectedFile)
-		testastic.RequireNoError(t, err)
-		testastic.Equal(t, "id: {{anyUUID}}\n"+middle+"status: new\n", string(content))
+		if err != nil {
+			t.Fatalf("failed to read updated expected file: %v", err)
+		}
+
+		want := "id: {{anyUUID}}\n" + middle + "status: new\n"
+		if string(content) != want {
+			t.Errorf("got content %q, want %q", string(content), want)
+		}
 	})
 }

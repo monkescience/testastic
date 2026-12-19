@@ -3,6 +3,7 @@ package testastic_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -25,17 +26,26 @@ func TestBuildBinary(t *testing.T) {
 		result := binary.Run(t, "stdout", "built in test")
 
 		// then: the reusable binary executes successfully
-		testastic.Equal(t, 0, result.ExitCode)
-		testastic.Equal(t, "built in test", result.Stdout)
+		if result.ExitCode != 0 {
+			t.Errorf("got exit code %d, want 0", result.ExitCode)
+		}
+
+		if result.Stdout != "built in test" {
+			t.Errorf("got stdout %q, want %q", result.Stdout, "built in test")
+		}
 	})
 
 	t.Run("honors t.Chdir when WithWorkDir is omitted", func(t *testing.T) {
 		// given: the test changes its working directory to testdata
 		expectedDir, err := filepath.Abs("testdata")
-		testastic.RequireNoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to resolve testdata path: %v", err)
+		}
 
 		expectedInfo, err := os.Stat(expectedDir)
-		testastic.RequireNoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to stat expected dir: %v", err)
+		}
 
 		t.Chdir("testdata")
 
@@ -44,42 +54,66 @@ func TestBuildBinary(t *testing.T) {
 		result := binary.Run(t, "cwd")
 
 		// then: build resolves from the active working directory and run inherits it
-		testastic.Equal(t, 0, result.ExitCode)
+		if result.ExitCode != 0 {
+			t.Errorf("got exit code %d, want 0", result.ExitCode)
+		}
 
 		actualInfo, err := os.Stat(result.Stdout)
-		testastic.RequireNoError(t, err)
-		testastic.True(t, os.SameFile(expectedInfo, actualInfo))
+		if err != nil {
+			t.Fatalf("failed to stat actual dir %q: %v", result.Stdout, err)
+		}
+
+		if !os.SameFile(expectedInfo, actualInfo) {
+			t.Errorf("got cwd %q, want same file as %q", result.Stdout, expectedDir)
+		}
 	})
 
 	t.Run("resolves relative import paths via wrapper helper in another package", func(t *testing.T) {
 		// given: a helper package wrapping BuildBinary in a subdirectory
 		repoRoot, err := os.Getwd()
-		testastic.RequireNoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to get working directory: %v", err)
+		}
 
 		repoRootInfo, err := os.Stat(repoRoot)
-		testastic.RequireNoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to stat repo root: %v", err)
+		}
 
 		// when: building and running a CLI fixture through the helper package
 		binary := buildhelper.Build(t, "./testdata/testcli")
 		result := binary.Run(t, "cwd")
 
 		// then: the build and default run use the test package working directory
-		testastic.Equal(t, 0, result.ExitCode)
+		if result.ExitCode != 0 {
+			t.Errorf("got exit code %d, want 0", result.ExitCode)
+		}
 
 		actualInfo, err := os.Stat(result.Stdout)
-		testastic.RequireNoError(t, err)
-		testastic.True(t, os.SameFile(repoRootInfo, actualInfo))
+		if err != nil {
+			t.Fatalf("failed to stat actual dir %q: %v", result.Stdout, err)
+		}
+
+		if !os.SameFile(repoRootInfo, actualInfo) {
+			t.Errorf("got cwd %q, want same file as %q", result.Stdout, repoRoot)
+		}
 	})
 
 	t.Run("overrides build and run work dir with explicit WithWorkDir", func(t *testing.T) {
 		// given: a custom build directory containing the fixture and a separate run directory
 		buildDir := filepath.Join(".", "testdata")
+
 		buildDirInfo, err := os.Stat(buildDir)
-		testastic.RequireNoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to stat build dir: %v", err)
+		}
 
 		runDir := t.TempDir()
+
 		runDirInfo, err := os.Stat(runDir)
-		testastic.RequireNoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to stat run dir: %v", err)
+		}
 
 		// when: building with WithWorkDir and running both without and with per-run WithWorkDir
 		binary := buildhelper.Build(t, "./testcli", testastic.WithWorkDir(buildDir))
@@ -87,16 +121,31 @@ func TestBuildBinary(t *testing.T) {
 		runResult := binary.RunWithOptions(t, []string{"cwd"}, testastic.WithWorkDir(runDir))
 
 		// then: the build work dir is used by default and explicit per-run WithWorkDir overrides it
-		testastic.Equal(t, 0, buildResult.ExitCode)
-		testastic.Equal(t, 0, runResult.ExitCode)
+		if buildResult.ExitCode != 0 {
+			t.Errorf("got buildResult exit code %d, want 0", buildResult.ExitCode)
+		}
+
+		if runResult.ExitCode != 0 {
+			t.Errorf("got runResult exit code %d, want 0", runResult.ExitCode)
+		}
 
 		buildActualInfo, err := os.Stat(buildResult.Stdout)
-		testastic.RequireNoError(t, err)
-		testastic.True(t, os.SameFile(buildDirInfo, buildActualInfo))
+		if err != nil {
+			t.Fatalf("failed to stat buildResult dir %q: %v", buildResult.Stdout, err)
+		}
+
+		if !os.SameFile(buildDirInfo, buildActualInfo) {
+			t.Errorf("got buildResult cwd %q, want same file as %q", buildResult.Stdout, buildDir)
+		}
 
 		runActualInfo, err := os.Stat(runResult.Stdout)
-		testastic.RequireNoError(t, err)
-		testastic.True(t, os.SameFile(runDirInfo, runActualInfo))
+		if err != nil {
+			t.Fatalf("failed to stat runResult dir %q: %v", runResult.Stdout, err)
+		}
+
+		if !os.SameFile(runDirInfo, runActualInfo) {
+			t.Errorf("got runResult cwd %q, want same file as %q", runResult.Stdout, runDir)
+		}
 	})
 }
 
@@ -113,10 +162,21 @@ func TestBuildBinary_validation(t *testing.T) {
 		binary := testastic.BuildBinary(mt, "-o")
 
 		// then: BuildBinary fails fatally, returns nil, and does not create a temp dir or invoke go build
-		testastic.True(t, mt.fatal)
-		testastic.Nil(t, binary)
-		testastic.Equal(t, 0, mt.tempDirCalls)
-		testastic.Contains(t, mt.message, "importPath must not start with '-'")
+		if !mt.fatal {
+			t.Error("expected BuildBinary to fail fatally")
+		}
+
+		if binary != nil {
+			t.Errorf("expected nil binary, got %v", binary)
+		}
+
+		if mt.tempDirCalls != 0 {
+			t.Errorf("got %d TempDir calls, want 0", mt.tempDirCalls)
+		}
+
+		if !strings.Contains(mt.message, "importPath must not start with '-'") {
+			t.Errorf("unexpected error message: %s", mt.message)
+		}
 	})
 
 	t.Run("rejects conflicting build args without invoking go build", func(t *testing.T) {
@@ -164,13 +224,26 @@ func TestBuildBinary_validation(t *testing.T) {
 				binary := testastic.BuildBinary(mt, "./testdata/testcli", testastic.WithBuildArgs(tc.args(outPath)...))
 
 				// then: BuildBinary fails fatally, returns nil, and never invokes go build
-				testastic.True(t, mt.fatal)
-				testastic.Nil(t, binary)
-				testastic.Equal(t, 0, mt.tempDirCalls)
-				testastic.Contains(t, mt.message, "must not override managed -o or -cover flags")
+				if !mt.fatal {
+					t.Error("expected BuildBinary to fail fatally")
+				}
+
+				if binary != nil {
+					t.Errorf("expected nil binary, got %v", binary)
+				}
+
+				if mt.tempDirCalls != 0 {
+					t.Errorf("got %d TempDir calls, want 0", mt.tempDirCalls)
+				}
+
+				if !strings.Contains(mt.message, "must not override managed -o or -cover flags") {
+					t.Errorf("unexpected error message: %s", mt.message)
+				}
 
 				_, statErr := os.Stat(outPath)
-				testastic.True(t, os.IsNotExist(statErr))
+				if !os.IsNotExist(statErr) {
+					t.Errorf("expected hijacked output path not to exist, stat err=%v", statErr)
+				}
 			})
 		}
 	})
@@ -189,8 +262,13 @@ func TestBuildBinary_validation(t *testing.T) {
 
 		// then: the binary builds and runs successfully
 		result := binary.Run(t, "stdout", "valid-flags")
-		testastic.Equal(t, 0, result.ExitCode)
-		testastic.Equal(t, "valid-flags", result.Stdout)
+		if result.ExitCode != 0 {
+			t.Errorf("got exit code %d, want 0", result.ExitCode)
+		}
+
+		if result.Stdout != "valid-flags" {
+			t.Errorf("got stdout %q, want %q", result.Stdout, "valid-flags")
+		}
 	})
 }
 
@@ -205,7 +283,9 @@ func TestBuildBinaryMain_validation(t *testing.T) {
 	compileCmd := exec.CommandContext(t.Context(), "go", "test", "-c", "-o", harnessBin, "./testdata/binaryharness")
 
 	compileOutput, err := compileCmd.CombinedOutput()
-	testastic.RequireNoError(t, err, testastic.WithMessagef("compile binaryharness failed: %s", compileOutput))
+	if err != nil {
+		t.Fatalf("compile binaryharness failed: %v\n%s", err, compileOutput)
+	}
 
 	tests := []struct {
 		name        string
@@ -271,15 +351,34 @@ func TestBuildBinaryMain_validation(t *testing.T) {
 
 			// then: it exits with status code 1, writes the validation error to stderr, and creates no temp build dir
 			var exitErr *exec.ExitError
-			testastic.RequireErrorAs(t, runErr, &exitErr)
-			testastic.Equal(t, 1, exitErr.ExitCode())
-			testastic.Equal(t, "", stdout.String())
-			testastic.Contains(t, stderr.String(), "testastic:")
-			testastic.Contains(t, stderr.String(), tc.wantMessage)
+			if !errors.As(runErr, &exitErr) {
+				t.Fatalf("expected *exec.ExitError, got %v", runErr)
+			}
+
+			if exitErr.ExitCode() != 1 {
+				t.Errorf("got exit code %d, want 1", exitErr.ExitCode())
+			}
+
+			if stdout.String() != "" {
+				t.Errorf("expected empty stdout, got %q", stdout.String())
+			}
+
+			if !strings.Contains(stderr.String(), "testastic:") {
+				t.Errorf("expected testastic prefix in stderr, got %q", stderr.String())
+			}
+
+			if !strings.Contains(stderr.String(), tc.wantMessage) {
+				t.Errorf("expected %q in stderr, got %q", tc.wantMessage, stderr.String())
+			}
 
 			entries, readErr := os.ReadDir(isolatedTmp)
-			testastic.RequireNoError(t, readErr)
-			testastic.Equal(t, 0, len(entries))
+			if readErr != nil {
+				t.Fatalf("failed to read isolated tmp dir: %v", readErr)
+			}
+
+			if len(entries) != 0 {
+				t.Errorf("expected 0 temp dir entries, got %d", len(entries))
+			}
 		})
 	}
 }
@@ -321,9 +420,17 @@ func TestBinaryRun(t *testing.T) {
 		result := testCLI.Run(t, "stdout", "binary success output")
 
 		// then: stdout is captured and the exit code is zero
-		testastic.Equal(t, 0, result.ExitCode)
-		testastic.Equal(t, "binary success output", result.Stdout)
-		testastic.Equal(t, "", result.Stderr)
+		if result.ExitCode != 0 {
+			t.Errorf("got exit code %d, want 0", result.ExitCode)
+		}
+
+		if result.Stdout != "binary success output" {
+			t.Errorf("got stdout %q, want %q", result.Stdout, "binary success output")
+		}
+
+		if result.Stderr != "" {
+			t.Errorf("expected empty stderr, got %q", result.Stderr)
+		}
 	})
 
 	t.Run("captures non-zero exit without failing the test", func(t *testing.T) {
@@ -333,9 +440,17 @@ func TestBinaryRun(t *testing.T) {
 		result := testCLI.Run(t, "fail", "7", "binary failure output")
 
 		// then: stderr and the exit code are available to the caller
-		testastic.Equal(t, 7, result.ExitCode)
-		testastic.Equal(t, "", result.Stdout)
-		testastic.Equal(t, "binary failure output", result.Stderr)
+		if result.ExitCode != 7 {
+			t.Errorf("got exit code %d, want 7", result.ExitCode)
+		}
+
+		if result.Stdout != "" {
+			t.Errorf("expected empty stdout, got %q", result.Stdout)
+		}
+
+		if result.Stderr != "binary failure output" {
+			t.Errorf("got stderr %q, want %q", result.Stderr, "binary failure output")
+		}
 	})
 
 	t.Run("truncates large stdout and stderr", func(t *testing.T) {
@@ -349,11 +464,26 @@ func TestBinaryRun(t *testing.T) {
 		result := testCLI.Run(t, "large-output", "both", "2097152")
 
 		// then: each captured stream is bounded and reports truncation
-		testastic.Equal(t, 0, result.ExitCode)
-		testastic.Equal(t, captureBytes+len(truncationMarker), len(result.Stdout))
-		testastic.Equal(t, captureBytes+len(truncationMarker), len(result.Stderr))
-		testastic.HasSuffix(t, result.Stdout, truncationMarker)
-		testastic.HasSuffix(t, result.Stderr, truncationMarker)
+		if result.ExitCode != 0 {
+			t.Errorf("got exit code %d, want 0", result.ExitCode)
+		}
+
+		wantLen := captureBytes + len(truncationMarker)
+		if len(result.Stdout) != wantLen {
+			t.Errorf("got stdout len %d, want %d", len(result.Stdout), wantLen)
+		}
+
+		if len(result.Stderr) != wantLen {
+			t.Errorf("got stderr len %d, want %d", len(result.Stderr), wantLen)
+		}
+
+		if !strings.HasSuffix(result.Stdout, truncationMarker) {
+			t.Errorf("expected stdout to end with truncation marker %q", truncationMarker)
+		}
+
+		if !strings.HasSuffix(result.Stderr, truncationMarker) {
+			t.Errorf("expected stderr to end with truncation marker %q", truncationMarker)
+		}
 	})
 
 	t.Run("passes stdin to the process", func(t *testing.T) {
@@ -364,9 +494,17 @@ func TestBinaryRun(t *testing.T) {
 		result := testCLI.RunWithOptions(t, []string{"stdin"}, testastic.WithStdin(input))
 
 		// then: the process output reflects the provided stdin
-		testastic.Equal(t, 0, result.ExitCode)
-		testastic.Equal(t, "stdin payload", result.Stdout)
-		testastic.Equal(t, "", result.Stderr)
+		if result.ExitCode != 0 {
+			t.Errorf("got exit code %d, want 0", result.ExitCode)
+		}
+
+		if result.Stdout != "stdin payload" {
+			t.Errorf("got stdout %q, want %q", result.Stdout, "stdin payload")
+		}
+
+		if result.Stderr != "" {
+			t.Errorf("expected empty stderr, got %q", result.Stderr)
+		}
 	})
 
 	t.Run("sets per-run environment variables", func(t *testing.T) {
@@ -378,8 +516,13 @@ func TestBinaryRun(t *testing.T) {
 		)
 
 		// then: the process sees the configured environment variable
-		testastic.Equal(t, 0, result.ExitCode)
-		testastic.Equal(t, "env success value", result.Stdout)
+		if result.ExitCode != 0 {
+			t.Errorf("got exit code %d, want 0", result.ExitCode)
+		}
+
+		if result.Stdout != "env success value" {
+			t.Errorf("got stdout %q, want %q", result.Stdout, "env success value")
+		}
 	})
 
 	t.Run("appends multiple WithEnv options", func(t *testing.T) {
@@ -394,30 +537,51 @@ func TestBinaryRun(t *testing.T) {
 		second := testCLI.RunWithOptions(t, []string{"env", "BINARY_SECOND"}, envOpts...)
 
 		// then: both WithEnv options are preserved in order
-		testastic.Equal(t, 0, first.ExitCode)
-		testastic.Equal(t, "kept", first.Stdout)
-		testastic.Equal(t, 0, second.ExitCode)
-		testastic.Equal(t, "also-set", second.Stdout)
+		if first.ExitCode != 0 {
+			t.Errorf("got first exit code %d, want 0", first.ExitCode)
+		}
+
+		if first.Stdout != "kept" {
+			t.Errorf("got first stdout %q, want %q", first.Stdout, "kept")
+		}
+
+		if second.ExitCode != 0 {
+			t.Errorf("got second exit code %d, want 0", second.ExitCode)
+		}
+
+		if second.Stdout != "also-set" {
+			t.Errorf("got second stdout %q, want %q", second.Stdout, "also-set")
+		}
 	})
 
 	t.Run("uses the active process working directory by default", func(t *testing.T) {
 		// given: a CLI command that prints its working directory
 		repoRoot, err := os.Getwd()
-		testastic.NoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to get working directory: %v", err)
+		}
 
 		// when: running without an explicit work dir override
 		result := testCLI.Run(t, "cwd")
 
 		// then: the command runs in the active process working directory
-		testastic.Equal(t, 0, result.ExitCode)
-		testastic.Equal(t, repoRoot, result.Stdout)
+		if result.ExitCode != 0 {
+			t.Errorf("got exit code %d, want 0", result.ExitCode)
+		}
+
+		if result.Stdout != repoRoot {
+			t.Errorf("got cwd %q, want %q", result.Stdout, repoRoot)
+		}
 	})
 
 	t.Run("honors t.Chdir when WithWorkDir is omitted", func(t *testing.T) {
 		// given: a temporary directory set as the active process working directory via t.Chdir
 		tempDir := t.TempDir()
+
 		tempDirInfo, err := os.Stat(tempDir)
-		testastic.RequireNoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to stat temp dir: %v", err)
+		}
 
 		t.Chdir(tempDir)
 
@@ -425,19 +589,29 @@ func TestBinaryRun(t *testing.T) {
 		result := testCLI.Run(t, "cwd")
 
 		// then: the subprocess runs inside the temp directory
-		testastic.Equal(t, 0, result.ExitCode)
+		if result.ExitCode != 0 {
+			t.Errorf("got exit code %d, want 0", result.ExitCode)
+		}
 
 		actualDirInfo, err := os.Stat(result.Stdout)
-		testastic.RequireNoError(t, err)
-		testastic.True(t, os.SameFile(tempDirInfo, actualDirInfo))
+		if err != nil {
+			t.Fatalf("failed to stat actual dir %q: %v", result.Stdout, err)
+		}
+
+		if !os.SameFile(tempDirInfo, actualDirInfo) {
+			t.Errorf("got cwd %q, want same file as %q", result.Stdout, tempDir)
+		}
 	})
 
 	t.Run("NewBinary honors t.Chdir when wrapped from another package", func(t *testing.T) {
 		// given: a pre-built binary wrapped by a helper package and a temp directory set via t.Chdir
 		binary := buildhelper.NewBinary(testCLI.Path())
 		tempDir := t.TempDir()
+
 		tempDirInfo, err := os.Stat(tempDir)
-		testastic.RequireNoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to stat temp dir: %v", err)
+		}
 
 		t.Chdir(tempDir)
 
@@ -445,21 +619,33 @@ func TestBinaryRun(t *testing.T) {
 		result := binary.Run(t, "cwd")
 
 		// then: the subprocess runs inside the active temp directory
-		testastic.Equal(t, 0, result.ExitCode)
+		if result.ExitCode != 0 {
+			t.Errorf("got exit code %d, want 0", result.ExitCode)
+		}
 
 		actualDirInfo, err := os.Stat(result.Stdout)
-		testastic.RequireNoError(t, err)
-		testastic.True(t, os.SameFile(tempDirInfo, actualDirInfo))
+		if err != nil {
+			t.Fatalf("failed to stat actual dir %q: %v", result.Stdout, err)
+		}
+
+		if !os.SameFile(tempDirInfo, actualDirInfo) {
+			t.Errorf("got cwd %q, want same file as %q", result.Stdout, tempDir)
+		}
 	})
 
 	t.Run("empty WithWorkDir falls back to the binary build work dir", func(t *testing.T) {
 		// given: a binary built with a custom working directory
 		workDir := filepath.Join(".", "testdata")
+
 		expectedDir, err := filepath.Abs(workDir)
-		testastic.RequireNoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to resolve workDir: %v", err)
+		}
 
 		expectedInfo, err := os.Stat(expectedDir)
-		testastic.RequireNoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to stat expected dir: %v", err)
+		}
 
 		binary := testastic.BuildBinary(t, "./testcli", testastic.WithWorkDir(workDir))
 
@@ -467,27 +653,45 @@ func TestBinaryRun(t *testing.T) {
 		result := binary.RunWithOptions(t, []string{"cwd"}, testastic.WithWorkDir(""))
 
 		// then: it falls back to the binary build work dir rather than clearing it
-		testastic.Equal(t, 0, result.ExitCode)
+		if result.ExitCode != 0 {
+			t.Errorf("got exit code %d, want 0", result.ExitCode)
+		}
 
 		actualInfo, err := os.Stat(result.Stdout)
-		testastic.RequireNoError(t, err)
-		testastic.True(t, os.SameFile(expectedInfo, actualInfo))
+		if err != nil {
+			t.Fatalf("failed to stat actual dir %q: %v", result.Stdout, err)
+		}
+
+		if !os.SameFile(expectedInfo, actualInfo) {
+			t.Errorf("got cwd %q, want same file as %q", result.Stdout, expectedDir)
+		}
 	})
 
 	t.Run("overrides the work dir per run", func(t *testing.T) {
 		// given: a CLI command and a custom working directory
 		customDir := t.TempDir()
+
 		customDirInfo, err := os.Stat(customDir)
-		testastic.NoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to stat custom dir: %v", err)
+		}
 
 		// when: running with an explicit work dir override
 		result := testCLI.RunWithOptions(t, []string{"cwd"}, testastic.WithWorkDir(customDir))
 
 		// then: the command runs from the requested directory
-		testastic.Equal(t, 0, result.ExitCode)
+		if result.ExitCode != 0 {
+			t.Errorf("got exit code %d, want 0", result.ExitCode)
+		}
+
 		actualDirInfo, err := os.Stat(result.Stdout)
-		testastic.NoError(t, err)
-		testastic.True(t, os.SameFile(customDirInfo, actualDirInfo))
+		if err != nil {
+			t.Fatalf("failed to stat actual dir %q: %v", result.Stdout, err)
+		}
+
+		if !os.SameFile(customDirInfo, actualDirInfo) {
+			t.Errorf("got cwd %q, want same file as %q", result.Stdout, customDir)
+		}
 	})
 
 	t.Run("times out on hung commands", func(t *testing.T) {
@@ -502,8 +706,13 @@ func TestBinaryRun(t *testing.T) {
 
 		// then: the test fails with a timeout message
 		fatal, msg := mt.result()
-		testastic.True(t, fatal)
-		testastic.Contains(t, msg, "timed out")
+		if !fatal {
+			t.Error("expected RunWithOptions timeout to fail fatally")
+		}
+
+		if !strings.Contains(msg, "timed out") {
+			t.Errorf("expected timeout message, got: %s", msg)
+		}
 	})
 
 	t.Run("bounds inherited output after a timeout", func(t *testing.T) {
@@ -524,10 +733,21 @@ func TestBinaryRun(t *testing.T) {
 
 		// then: the timeout is reported before the descendant exits
 		fatal, msg := mt.result()
-		testastic.True(t, fatal)
-		testastic.Contains(t, msg, "timed out")
-		testastic.Contains(t, msg, "child started")
-		testastic.True(t, elapsed < 1200*time.Millisecond)
+		if !fatal {
+			t.Error("expected RunWithOptions timeout to fail fatally")
+		}
+
+		if !strings.Contains(msg, "timed out") {
+			t.Errorf("expected timeout message, got: %s", msg)
+		}
+
+		if !strings.Contains(msg, "child started") {
+			t.Errorf("expected captured child output in message, got: %s", msg)
+		}
+
+		if elapsed >= 1200*time.Millisecond {
+			t.Errorf("expected timeout before descendant exited, took %v", elapsed)
+		}
 	})
 
 	t.Run("rejects GOCOVERDIR in run env", func(t *testing.T) {
@@ -542,8 +762,13 @@ func TestBinaryRun(t *testing.T) {
 
 		// then: the test fails with a validation error
 		fatal, msg := mt.result()
-		testastic.True(t, fatal)
-		testastic.Contains(t, msg, "WithEnv must not include GOCOVERDIR")
+		if !fatal {
+			t.Error("expected GOCOVERDIR in WithEnv to fail fatally")
+		}
+
+		if !strings.Contains(msg, "WithEnv must not include GOCOVERDIR") {
+			t.Errorf("unexpected error message: %s", msg)
+		}
 	})
 }
 
@@ -559,8 +784,14 @@ func TestBinaryRun_coverDir(t *testing.T) {
 		result := testCLI.Run(t, "stdout", "default cover")
 
 		// then: CoverDir is populated and contains valid coverage data
-		testastic.Equal(t, 0, result.ExitCode)
-		testastic.NotEqual(t, "", result.CoverDir)
+		if result.ExitCode != 0 {
+			t.Errorf("got exit code %d, want 0", result.ExitCode)
+		}
+
+		if result.CoverDir == "" {
+			t.Fatal("expected non-empty CoverDir")
+		}
+
 		assertValidCoverDir(t, result.CoverDir)
 	})
 
@@ -574,9 +805,18 @@ func TestBinaryRun_coverDir(t *testing.T) {
 		result := testCLI.RunWithOptions(t, []string{"fail", "3", "boom"}, testastic.WithCoverDir(coverDir))
 
 		// then: CoverDir matches and contains coverage data despite the non-zero exit
-		testastic.Equal(t, 3, result.ExitCode)
-		testastic.Equal(t, "boom", result.Stderr)
-		testastic.Equal(t, coverDir, result.CoverDir)
+		if result.ExitCode != 3 {
+			t.Errorf("got exit code %d, want 3", result.ExitCode)
+		}
+
+		if result.Stderr != "boom" {
+			t.Errorf("got stderr %q, want %q", result.Stderr, "boom")
+		}
+
+		if result.CoverDir != coverDir {
+			t.Errorf("got CoverDir %q, want %q", result.CoverDir, coverDir)
+		}
+
 		assertValidCoverDir(t, coverDir)
 	})
 
@@ -590,10 +830,22 @@ func TestBinaryRun_coverDir(t *testing.T) {
 		result := testCLI.RunWithOptions(t, []string{"stdout", "custom cover"}, testastic.WithCoverDir(coverDir))
 
 		// then: the directory is created, stderr stays clean, and coverage data is written there
-		testastic.Equal(t, 0, result.ExitCode)
-		testastic.Equal(t, "custom cover", result.Stdout)
-		testastic.Equal(t, "", result.Stderr)
-		testastic.Equal(t, coverDir, result.CoverDir)
+		if result.ExitCode != 0 {
+			t.Errorf("got exit code %d, want 0", result.ExitCode)
+		}
+
+		if result.Stdout != "custom cover" {
+			t.Errorf("got stdout %q, want %q", result.Stdout, "custom cover")
+		}
+
+		if result.Stderr != "" {
+			t.Errorf("expected empty stderr, got %q", result.Stderr)
+		}
+
+		if result.CoverDir != coverDir {
+			t.Errorf("got CoverDir %q, want %q", result.CoverDir, coverDir)
+		}
+
 		assertValidCoverDir(t, coverDir)
 	})
 
@@ -603,18 +855,33 @@ func TestBinaryRun_coverDir(t *testing.T) {
 		// given: an existing directory containing a pre-existing marker file
 		coverDir := t.TempDir()
 		markerPath := filepath.Join(coverDir, "keep.txt")
-		testastic.RequireNoError(t, os.WriteFile(markerPath, []byte("keep"), 0o600))
+
+		err := os.WriteFile(markerPath, []byte("keep"), 0o600)
+		if err != nil {
+			t.Fatalf("failed to write marker file: %v", err)
+		}
 
 		// when: running the binary with WithCoverDir pointing to that directory
 		result := testCLI.RunWithOptions(t, []string{"stdout", "reused"}, testastic.WithCoverDir(coverDir))
 
 		// then: the marker file remains intact and coverage data is written alongside it
-		testastic.Equal(t, 0, result.ExitCode)
-		testastic.Equal(t, coverDir, result.CoverDir)
+		if result.ExitCode != 0 {
+			t.Errorf("got exit code %d, want 0", result.ExitCode)
+		}
+
+		if result.CoverDir != coverDir {
+			t.Errorf("got CoverDir %q, want %q", result.CoverDir, coverDir)
+		}
 
 		markerContent, err := os.ReadFile(markerPath)
-		testastic.NoError(t, err)
-		testastic.Equal(t, "keep", string(markerContent))
+		if err != nil {
+			t.Fatalf("failed to read marker file: %v", err)
+		}
+
+		if string(markerContent) != "keep" {
+			t.Errorf("got marker %q, want %q", string(markerContent), "keep")
+		}
+
 		assertValidCoverDir(t, coverDir)
 	})
 
@@ -623,7 +890,11 @@ func TestBinaryRun_coverDir(t *testing.T) {
 
 		// given: a coverage directory path whose parent is an existing regular file
 		blocker := filepath.Join(t.TempDir(), "blocker")
-		testastic.RequireNoError(t, os.WriteFile(blocker, []byte("file"), 0o600))
+
+		err := os.WriteFile(blocker, []byte("file"), 0o600)
+		if err != nil {
+			t.Fatalf("failed to write blocker file: %v", err)
+		}
 
 		blockedCoverDir := filepath.Join(blocker, "child")
 
@@ -637,8 +908,13 @@ func TestBinaryRun_coverDir(t *testing.T) {
 
 		// then: startup fails fatally with a coverage directory error
 		fatal, msg := mt.result()
-		testastic.True(t, fatal)
-		testastic.Contains(t, msg, "failed to create coverage directory")
+		if !fatal {
+			t.Error("expected blocked WithCoverDir to fail fatally")
+		}
+
+		if !strings.Contains(msg, "failed to create coverage directory") {
+			t.Errorf("unexpected error message: %s", msg)
+		}
 	})
 
 	t.Run("shares CoverDirOption across Binary.Start and Binary.RunWithOptions", func(t *testing.T) {
@@ -668,9 +944,18 @@ func TestBinaryRun_coverDir(t *testing.T) {
 		proc.Stop()
 
 		// then: both use the configured coverage directory and write coverage data
-		testastic.Equal(t, 0, runResult.ExitCode)
-		testastic.Equal(t, coverDir, runResult.CoverDir)
-		testastic.Equal(t, coverDir, proc.CoverDir())
+		if runResult.ExitCode != 0 {
+			t.Errorf("got runResult exit code %d, want 0", runResult.ExitCode)
+		}
+
+		if runResult.CoverDir != coverDir {
+			t.Errorf("got runResult.CoverDir %q, want %q", runResult.CoverDir, coverDir)
+		}
+
+		if proc.CoverDir() != coverDir {
+			t.Errorf("got proc.CoverDir() %q, want %q", proc.CoverDir(), coverDir)
+		}
+
 		assertValidCoverDir(t, coverDir)
 	})
 }
@@ -697,9 +982,17 @@ func TestCollectBinaryCoverage(t *testing.T) {
 
 		// then: the exported helper produces a valid text coverage profile
 		content, readErr := os.ReadFile(outputPath)
-		testastic.NoError(t, readErr)
-		testastic.True(t, len(content) > 0)
-		testastic.HasPrefix(t, string(content), "mode:")
+		if readErr != nil {
+			t.Fatalf("failed to read coverage output: %v", readErr)
+		}
+
+		if len(content) == 0 {
+			t.Error("expected non-empty coverage profile")
+		}
+
+		if !strings.HasPrefix(string(content), "mode:") {
+			t.Errorf("expected coverage profile to start with 'mode:', got %q", string(content))
+		}
 	})
 
 	t.Run("WithCoverDir routes coverage away from active CollectSubprocessCoverage", func(t *testing.T) {
@@ -721,11 +1014,16 @@ func TestCollectBinaryCoverage(t *testing.T) {
 
 		// when: executing the harness test
 		output, err := cmd.CombinedOutput()
-		testastic.RequireNoError(t, err, testastic.WithMessagef("go test harness failed: %s", output))
+		if err != nil {
+			t.Fatalf("go test harness failed: %v\n%s", err, output)
+		}
 
 		// then: coverage data is written to customDir and not to the shared output profile
 		_, statErr := os.Stat(outputPath)
-		testastic.True(t, os.IsNotExist(statErr))
+		if !os.IsNotExist(statErr) {
+			t.Errorf("expected shared output profile not to exist, stat err=%v", statErr)
+		}
+
 		assertValidCoverDir(t, customDir)
 	})
 
@@ -749,24 +1047,41 @@ func TestCollectBinaryCoverage(t *testing.T) {
 
 		// when: executing the harness test and converting the custom coverage dir
 		output, err := cmd.CombinedOutput()
-		testastic.RequireNoError(t, err, testastic.WithMessagef("go test harness failed: %s", output))
+		if err != nil {
+			t.Fatalf("go test harness failed: %v\n%s", err, output)
+		}
 
 		covCmd := exec.CommandContext(t.Context(),
 			"go", "tool", "covdata", "textfmt", "-i="+customDir, "-o="+customProfilePath,
 		)
 
 		covOutput, covErr := covCmd.CombinedOutput()
-		testastic.RequireNoError(t, covErr, testastic.WithMessagef("covdata textfmt failed: %s", covOutput))
+		if covErr != nil {
+			t.Fatalf("covdata textfmt failed: %v\n%s", covErr, covOutput)
+		}
 
 		// then: both profiles are valid and record distinct per-run coverage
 		sharedProfile, err := os.ReadFile(outputPath)
-		testastic.NoError(t, err)
-		testastic.HasPrefix(t, string(sharedProfile), "mode:")
+		if err != nil {
+			t.Fatalf("failed to read shared profile: %v", err)
+		}
+
+		if !strings.HasPrefix(string(sharedProfile), "mode:") {
+			t.Errorf("expected shared profile to start with 'mode:', got %q", string(sharedProfile))
+		}
 
 		customProfile, err := os.ReadFile(customProfilePath)
-		testastic.NoError(t, err)
-		testastic.HasPrefix(t, string(customProfile), "mode:")
-		testastic.NotEqual(t, string(sharedProfile), string(customProfile))
+		if err != nil {
+			t.Fatalf("failed to read custom profile: %v", err)
+		}
+
+		if !strings.HasPrefix(string(customProfile), "mode:") {
+			t.Errorf("expected custom profile to start with 'mode:', got %q", string(customProfile))
+		}
+
+		if string(sharedProfile) == string(customProfile) {
+			t.Error("expected shared and custom coverage profiles to differ")
+		}
 	})
 }
 
@@ -776,8 +1091,13 @@ func assertValidCoverDir(t *testing.T, coverDir string) {
 	cmd := exec.CommandContext(t.Context(), "go", "tool", "covdata", "percent", "-i="+coverDir)
 
 	output, err := cmd.CombinedOutput()
-	testastic.RequireNoError(t, err, testastic.WithMessagef("covdata percent failed: %s", output))
-	testastic.True(t, len(output) > 0)
+	if err != nil {
+		t.Fatalf("covdata percent failed: %v\n%s", err, output)
+	}
+
+	if len(output) == 0 {
+		t.Error("expected non-empty covdata percent output")
+	}
 }
 
 func TestRunWithOptions_usesTestContext(t *testing.T) {
@@ -796,8 +1116,13 @@ func TestRunWithOptions_usesTestContext(t *testing.T) {
 
 		// then: the run fails as an infrastructure error instead of returning an exit code
 		fatal, msg := mt.result()
-		testastic.True(t, fatal)
-		testastic.Contains(t, msg, "context canceled")
+		if !fatal {
+			t.Error("expected cancelled test context to fail fatally")
+		}
+
+		if !strings.Contains(msg, "context canceled") {
+			t.Errorf("expected context canceled error, got: %s", msg)
+		}
 	})
 }
 

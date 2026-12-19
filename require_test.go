@@ -23,7 +23,9 @@ func TestRequireDocumentAssertions(t *testing.T) {
 		path := filepath.Join(dir, "expected.json")
 
 		err := os.WriteFile(path, []byte(`{"name": "Alice"}`), 0o600)
-		testastic.RequireNoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to write expected JSON: %v", err)
+		}
 
 		mt := &mockT{}
 
@@ -43,7 +45,9 @@ func TestRequireDocumentAssertions(t *testing.T) {
 		path := filepath.Join(dir, "expected.yaml")
 
 		err := os.WriteFile(path, []byte("name: Alice\n"), 0o600)
-		testastic.RequireNoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to write expected YAML: %v", err)
+		}
 
 		mt := &mockT{}
 
@@ -63,7 +67,9 @@ func TestRequireDocumentAssertions(t *testing.T) {
 		path := filepath.Join(dir, "expected.html")
 
 		err := os.WriteFile(path, []byte("<p>Hello</p>"), 0o600)
-		testastic.RequireNoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to write expected HTML: %v", err)
+		}
 
 		mt := &mockT{}
 
@@ -83,7 +89,9 @@ func TestRequireDocumentAssertions(t *testing.T) {
 		path := filepath.Join(dir, "expected.txt")
 
 		err := os.WriteFile(path, []byte("hello world\n"), 0o600)
-		testastic.RequireNoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to write expected file: %v", err)
+		}
 
 		mt := &mockT{}
 

@@ -93,10 +93,10 @@ func TestWithMatcher(t *testing.T) {
 		htmlPath := filepath.Join(dir, "expected.html")
 		filePath := filepath.Join(dir, "expected.txt")
 
-		testastic.RequireNoError(t, os.WriteFile(jsonPath, []byte(`{"id": "{{scopedOrder}}"}`), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(yamlPath, []byte("id: {{scopedOrder}}\n"), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(htmlPath, []byte("<p>{{scopedOrder}}</p>"), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(filePath, []byte("order={{scopedOrder}}\n"), 0o600))
+		writeTestFile(t, jsonPath, `{"id": "{{scopedOrder}}"}`)
+		writeTestFile(t, yamlPath, "id: {{scopedOrder}}\n")
+		writeTestFile(t, htmlPath, "<p>{{scopedOrder}}</p>")
+		writeTestFile(t, filePath, "order={{scopedOrder}}\n")
 
 		opt := testastic.WithMatcher("scopedOrder", func(string) (testastic.Matcher, error) {
 			return localStringMatcher{name: "scopedOrder", prefix: "ORD-"}, nil
@@ -111,8 +111,14 @@ func TestWithMatcher(t *testing.T) {
 
 		leaked := &mockT{}
 		testastic.AssertJSON(leaked, jsonPath, `{"id": "ORD-123"}`)
-		testastic.True(t, leaked.fatal)
-		testastic.Contains(t, leaked.message, "unknown matcher")
+
+		if !leaked.fatal {
+			t.Error("expected unregistered matcher to fail fatally")
+		}
+
+		if !strings.Contains(leaked.message, "unknown matcher") {
+			t.Errorf("expected unknown matcher error, got:\n%s", leaked.message)
+		}
 	})
 
 	t.Run("preserves scoped matchers during update mode", func(t *testing.T) {
@@ -125,10 +131,10 @@ func TestWithMatcher(t *testing.T) {
 		htmlPath := filepath.Join(dir, "update.html")
 		filePath := filepath.Join(dir, "update.txt")
 
-		testastic.RequireNoError(t, os.WriteFile(jsonPath, []byte(`{"id": "{{scopedUpd}}", "status": "old"}`), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(yamlPath, []byte("id: {{scopedUpd}}\nstatus: old\n"), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(htmlPath, []byte("<div><span>{{scopedUpd}}</span><p>old</p></div>"), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(filePath, []byte("id={{scopedUpd}}\nstatus=old\n"), 0o600))
+		writeTestFile(t, jsonPath, `{"id": "{{scopedUpd}}", "status": "old"}`)
+		writeTestFile(t, yamlPath, "id: {{scopedUpd}}\nstatus: old\n")
+		writeTestFile(t, htmlPath, "<div><span>{{scopedUpd}}</span><p>old</p></div>")
+		writeTestFile(t, filePath, "id={{scopedUpd}}\nstatus=old\n")
 
 		opt := testastic.WithMatcher("scopedUpd", func(string) (testastic.Matcher, error) {
 			return localStringMatcher{name: "scopedUpd", prefix: "ID-"}, nil
@@ -143,9 +149,14 @@ func TestWithMatcher(t *testing.T) {
 		// then: each updated file retains the scoped matcher placeholder and new literal value
 		for _, path := range []string{jsonPath, yamlPath, htmlPath, filePath} {
 			content, err := os.ReadFile(path)
-			testastic.RequireNoError(t, err)
-			testastic.Contains(t, content, "{{scopedUpd}}")
-			testastic.Contains(t, content, "new")
+			if err != nil {
+				t.Fatalf("failed to read %s: %v", path, err)
+			}
+
+			got := string(content)
+			if !strings.Contains(got, "{{scopedUpd}}") || !strings.Contains(got, "new") {
+				t.Errorf("%s: expected preserved matcher and updated value, got:\n%s", path, got)
+			}
 		}
 	})
 
@@ -154,7 +165,7 @@ func TestWithMatcher(t *testing.T) {
 
 		// given: an expected file using two scoped matchers
 		path := filepath.Join(t.TempDir(), "expected.json")
-		testastic.RequireNoError(t, os.WriteFile(path, []byte(`{"a": "{{mA}}", "b": "{{mB}}"}`), 0o600))
+		writeTestFile(t, path, `{"a": "{{mA}}", "b": "{{mB}}"}`)
 
 		// when: supplying two distinct matchers and overriding the second name
 		passT := &mockT{}
@@ -184,8 +195,13 @@ func TestWithMatcher(t *testing.T) {
 		)
 
 		// then: both names work and the later mB factory wins
-		testastic.False(t, passT.failed)
-		testastic.True(t, failT.failed)
+		if passT.failed {
+			t.Errorf("expected passT to succeed, got:\n%s", passT.message)
+		}
+
+		if !failT.failed {
+			t.Error("expected failT to fail when overridden mB rejects B1-1")
+		}
 	})
 
 	t.Run("isolates parallel subtests using the same matcher name", func(t *testing.T) {
@@ -199,7 +215,7 @@ func TestWithMatcher(t *testing.T) {
 
 				// given: a parallel subtest with its own matcher implementation under a shared name
 				path := filepath.Join(t.TempDir(), "expected.json")
-				testastic.RequireNoError(t, os.WriteFile(path, []byte(`{"id": "{{parallelToken}}"}`), 0o600))
+				writeTestFile(t, path, `{"id": "{{parallelToken}}"}`)
 
 				// when: asserting with the subtest-local matcher
 				// then: only this subtest's prefix matches
@@ -217,7 +233,7 @@ func TestWithMatcher(t *testing.T) {
 
 		// given: a scoped matcher factory returning (nil, nil)
 		path := filepath.Join(t.TempDir(), "expected.json")
-		testastic.RequireNoError(t, os.WriteFile(path, []byte(`{"v": "{{nilReturning}}"}`), 0o600))
+		writeTestFile(t, path, `{"v": "{{nilReturning}}"}`)
 
 		mt := &mockT{}
 
@@ -229,8 +245,13 @@ func TestWithMatcher(t *testing.T) {
 		)
 
 		// then: the assertion fails fatally with a nil matcher parse error
-		testastic.True(t, mt.fatal)
-		testastic.Contains(t, mt.message, "nil matcher")
+		if !mt.fatal {
+			t.Error("expected nil matcher factory result to fail fatally")
+		}
+
+		if !strings.Contains(mt.message, "nil matcher") {
+			t.Errorf("expected nil matcher error, got:\n%s", mt.message)
+		}
 	})
 
 	invalidOpts := []struct {
@@ -285,8 +306,13 @@ func TestWithMatcher(t *testing.T) {
 			testastic.AssertJSON(mt, "nonexistent.json", reader, tc.opt)
 
 			// then: the assertion fails fatally before reading from the reader
-			testastic.True(t, mt.fatal)
-			testastic.False(t, reader.read.Load())
+			if !mt.fatal {
+				t.Errorf("%s: expected fatal error", tc.name)
+			}
+
+			if reader.read.Load() {
+				t.Errorf("%s: expected reader not to be drained", tc.name)
+			}
 		})
 	}
 
@@ -298,8 +324,8 @@ func TestWithMatcher(t *testing.T) {
 		regexFile := filepath.Join(dir, "regex.json")
 		oneOfFile := filepath.Join(dir, "oneof.json")
 
-		testastic.RequireNoError(t, os.WriteFile(regexFile, []byte(`{"v": "{{regex}}"}`), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(oneOfFile, []byte(`{"v": "{{oneOf}}"}`), 0o600))
+		writeTestFile(t, regexFile, `{"v": "{{regex}}"}`)
+		writeTestFile(t, oneOfFile, `{"v": "{{oneOf}}"}`)
 
 		mtRegex := &mockT{}
 		mtOneOf := &mockT{}
@@ -309,11 +335,21 @@ func TestWithMatcher(t *testing.T) {
 		testastic.AssertJSON(mtOneOf, oneOfFile, `{"v": "abc"}`)
 
 		// then: both fail with syntax errors instead of unknown matcher
-		testastic.True(t, mtRegex.fatal)
-		testastic.Contains(t, mtRegex.message, "invalid regex syntax")
+		if !mtRegex.fatal {
+			t.Error("expected bare regex to fail fatally")
+		}
 
-		testastic.True(t, mtOneOf.fatal)
-		testastic.Contains(t, mtOneOf.message, "invalid oneOf syntax")
+		if !strings.Contains(mtRegex.message, "invalid regex syntax") {
+			t.Errorf("expected invalid regex syntax error, got:\n%s", mtRegex.message)
+		}
+
+		if !mtOneOf.fatal {
+			t.Error("expected bare oneOf to fail fatally")
+		}
+
+		if !strings.Contains(mtOneOf.message, "invalid oneOf syntax") {
+			t.Errorf("expected invalid oneOf syntax error, got:\n%s", mtOneOf.message)
+		}
 	})
 
 	t.Run("HTML unknown matcher error mentions WithMatcher", func(t *testing.T) {
@@ -321,7 +357,7 @@ func TestWithMatcher(t *testing.T) {
 
 		// given: an expected HTML file with an unregistered custom matcher
 		path := filepath.Join(t.TempDir(), "expected.html")
-		testastic.RequireNoError(t, os.WriteFile(path, []byte("<p>{{neverRegistered}}</p>"), 0o600))
+		writeTestFile(t, path, "<p>{{neverRegistered}}</p>")
 
 		mt := &mockT{}
 
@@ -329,8 +365,13 @@ func TestWithMatcher(t *testing.T) {
 		testastic.AssertHTML(mt, path, "<p>hello</p>")
 
 		// then: the fatal error mentions WithMatcher
-		testastic.True(t, mt.fatal)
-		testastic.Contains(t, mt.message, "WithMatcher")
+		if !mt.fatal {
+			t.Error("expected unknown HTML matcher to fail fatally")
+		}
+
+		if !strings.Contains(mt.message, "WithMatcher") {
+			t.Errorf("expected WithMatcher hint in error, got:\n%s", mt.message)
+		}
 	})
 
 	t.Run("accepts nil-slice custom matcher returned by factory", func(t *testing.T) {
@@ -338,7 +379,7 @@ func TestWithMatcher(t *testing.T) {
 
 		// given: an expected JSON file and a slice-backed Matcher returning a zero-value nil slice
 		path := filepath.Join(t.TempDir(), "expected.json")
-		testastic.RequireNoError(t, os.WriteFile(path, []byte(`{"v": "{{emptyAllow}}"}`), 0o600))
+		writeTestFile(t, path, `{"v": "{{emptyAllow}}"}`)
 
 		// when: asserting with a factory that returns a typed-nil slice Matcher
 		// then: parseMatcher invokes Match without rejecting it as a nil receiver
@@ -356,9 +397,7 @@ func TestWithMatcher(t *testing.T) {
 
 		// given: an unordered HTML list where the second item fails on <span> and its ignored attr has a custom matcher
 		path := filepath.Join(t.TempDir(), "expected.html")
-		testastic.RequireNoError(t, os.WriteFile(path, []byte(
-			`<ul><li>a</li><li><span data-id="{{track}}">old</span></li></ul>`,
-		), 0o600))
+		writeTestFile(t, path, `<ul><li>a</li><li><span data-id="{{track}}">old</span></li></ul>`)
 
 		var calls atomic.Int32
 
@@ -375,8 +414,13 @@ func TestWithMatcher(t *testing.T) {
 		)
 
 		// then: the assertion fails on <span> without evaluating the ignored attribute's custom matcher
-		testastic.RequireTrue(t, mt.failed)
-		testastic.Equal(t, int32(0), calls.Load())
+		if !mt.failed {
+			t.Fatal("expected AssertHTML to fail on <span>")
+		}
+
+		if got := calls.Load(); got != 0 {
+			t.Errorf("got %d matcher calls, want 0", got)
+		}
 	})
 }
 
@@ -407,10 +451,10 @@ func TestMatcherEdgeCasesAndEmbeddedSupport(t *testing.T) {
 		htmlPath := filepath.Join(dir, "prose.html")
 		filePath := filepath.Join(dir, "prose.txt")
 
-		testastic.RequireNoError(t, os.WriteFile(jsonPath, []byte(`{"id": "{{proseID}}", "status": "old"}`), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(yamlPath, []byte("id: {{proseID}}\nstatus: old\n"), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(htmlPath, []byte(`<div><span>{{proseID}}</span><p>old</p></div>`), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(filePath, []byte("id={{proseID}}\nstatus=old\n"), 0o600))
+		writeTestFile(t, jsonPath, `{"id": "{{proseID}}", "status": "old"}`)
+		writeTestFile(t, yamlPath, "id: {{proseID}}\nstatus: old\n")
+		writeTestFile(t, htmlPath, `<div><span>{{proseID}}</span><p>old</p></div>`)
+		writeTestFile(t, filePath, "id={{proseID}}\nstatus=old\n")
 
 		opt := testastic.WithMatcher("proseID", func(string) (testastic.Matcher, error) {
 			return proseDescriptionMatcher{prefix: "ORD-"}, nil
@@ -421,8 +465,13 @@ func TestMatcherEdgeCasesAndEmbeddedSupport(t *testing.T) {
 		testastic.AssertJSON(mtFail, jsonPath, `{"id": "BAD-1", "status": "old"}`, opt)
 
 		// then: the failure diff displays the matcher's prose description
-		testastic.True(t, mtFail.failed)
-		testastic.Contains(t, mtFail.message, "a string starting with ORD-")
+		if !mtFail.failed {
+			t.Error("expected AssertJSON to fail on BAD-1")
+		}
+
+		if !strings.Contains(mtFail.message, "a string starting with ORD-") {
+			t.Errorf("expected prose description in diff, got:\n%s", mtFail.message)
+		}
 
 		// when: updating each format with a valid matcher value and changed literal field
 		testastic.AssertJSON(t, jsonPath, `{"id": "ORD-9", "status": "new"}`, opt, testastic.Update())
@@ -433,9 +482,18 @@ func TestMatcherEdgeCasesAndEmbeddedSupport(t *testing.T) {
 		// then: updated files preserve {{proseID}} rather than writing the prose description
 		for _, path := range []string{jsonPath, yamlPath, htmlPath, filePath} {
 			content, err := os.ReadFile(path)
-			testastic.RequireNoError(t, err)
-			testastic.Contains(t, string(content), "{{proseID}}")
-			testastic.NotContains(t, string(content), "a string starting with ORD-")
+			if err != nil {
+				t.Fatalf("failed to read %s: %v", path, err)
+			}
+
+			got := string(content)
+			if !strings.Contains(got, "{{proseID}}") {
+				t.Errorf("%s: expected {{proseID}} to be preserved, got:\n%s", path, got)
+			}
+
+			if strings.Contains(got, "a string starting with ORD-") {
+				t.Errorf("%s: did not expect prose description in updated file:\n%s", path, got)
+			}
 		}
 	})
 
@@ -447,10 +505,10 @@ func TestMatcherEdgeCasesAndEmbeddedSupport(t *testing.T) {
 		jsonPath := filepath.Join(dir, "embedded.json")
 		yamlPath := filepath.Join(dir, "embedded.yaml")
 
-		testastic.RequireNoError(t, os.WriteFile(jsonPath,
-			[]byte(`{"url": "https://example.com/users/{{anyUUID}}", "tag": "v{{anyInt}}-{{anyString}}"}`), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(yamlPath,
-			[]byte("url: \"https://example.com/users/{{anyUUID}}\"\ntag: \"v{{anyInt}}-{{anyString}}\"\n"), 0o600))
+		writeTestFile(t, jsonPath,
+			`{"url": "https://example.com/users/{{anyUUID}}", "tag": "v{{anyInt}}-{{anyString}}"}`)
+		writeTestFile(t, yamlPath,
+			"url: \"https://example.com/users/{{anyUUID}}\"\ntag: \"v{{anyInt}}-{{anyString}}\"\n")
 
 		uuid := "550e8400-e29b-41d4-a716-446655440000"
 
@@ -469,13 +527,29 @@ func TestMatcherEdgeCasesAndEmbeddedSupport(t *testing.T) {
 			"url: \"https://example.com/users/not-a-uuid\"\ntag: \"v2-beta\"\n")
 
 		// then: failures show the original matcher expression without leaking internal placeholders
-		testastic.True(t, mtJSON.failed)
-		testastic.NotContains(t, mtJSON.message, "__TESTASTIC_")
-		testastic.Contains(t, mtJSON.message, "{{anyUUID}}")
+		if !mtJSON.failed {
+			t.Error("expected AssertJSON to fail on invalid embedded UUID")
+		}
 
-		testastic.True(t, mtYAML.failed)
-		testastic.NotContains(t, mtYAML.message, "__TESTASTIC_")
-		testastic.Contains(t, mtYAML.message, "{{anyUUID}}")
+		if strings.Contains(mtJSON.message, "__TESTASTIC_") {
+			t.Errorf("internal placeholder leaked in JSON diff:\n%s", mtJSON.message)
+		}
+
+		if !strings.Contains(mtJSON.message, "{{anyUUID}}") {
+			t.Errorf("expected {{anyUUID}} in JSON diff:\n%s", mtJSON.message)
+		}
+
+		if !mtYAML.failed {
+			t.Error("expected AssertYAML to fail on invalid embedded UUID")
+		}
+
+		if strings.Contains(mtYAML.message, "__TESTASTIC_") {
+			t.Errorf("internal placeholder leaked in YAML diff:\n%s", mtYAML.message)
+		}
+
+		if !strings.Contains(mtYAML.message, "{{anyUUID}}") {
+			t.Errorf("expected {{anyUUID}} in YAML diff:\n%s", mtYAML.message)
+		}
 	})
 
 	t.Run("rejects trailing invalid tokens in regex and oneOf matchers", func(t *testing.T) {
@@ -509,7 +583,7 @@ func TestMatcherEdgeCasesAndEmbeddedSupport(t *testing.T) {
 
 				// given: an expected JSON file with trailing tokens after a valid matcher argument
 				path := filepath.Join(t.TempDir(), "bad.json")
-				testastic.RequireNoError(t, os.WriteFile(path, []byte(tc.content), 0o600))
+				writeTestFile(t, path, tc.content)
 
 				mt := &mockT{}
 
@@ -517,8 +591,13 @@ func TestMatcherEdgeCasesAndEmbeddedSupport(t *testing.T) {
 				testastic.AssertJSON(mt, path, `{"v": "foo"}`)
 
 				// then: it fails fatally with a matcher syntax error
-				testastic.True(t, mt.fatal)
-				testastic.Contains(t, mt.message, tc.wantErr)
+				if !mt.fatal {
+					t.Errorf("%s: expected fatal syntax error", tc.name)
+				}
+
+				if !strings.Contains(mt.message, tc.wantErr) {
+					t.Errorf("%s: expected %q in error, got:\n%s", tc.name, tc.wantErr, mt.message)
+				}
 			})
 		}
 	})
@@ -528,7 +607,7 @@ func TestMatcherEdgeCasesAndEmbeddedSupport(t *testing.T) {
 
 		// given: a text file embedding anyFloat
 		path := filepath.Join(t.TempDir(), "float.txt")
-		testastic.RequireNoError(t, os.WriteFile(path, []byte("val={{anyFloat}}\n"), 0o600))
+		writeTestFile(t, path, "val={{anyFloat}}\n")
 
 		mtBad := &mockT{}
 
@@ -537,7 +616,9 @@ func TestMatcherEdgeCasesAndEmbeddedSupport(t *testing.T) {
 		testastic.AssertFile(mtBad, path, "val=123.\n")
 
 		// then: scientific notation passes and trailing dot fails
-		testastic.True(t, mtBad.failed)
+		if !mtBad.failed {
+			t.Error("expected trailing dot float to fail")
+		}
 	})
 
 	t.Run("YAML update preserves brace-quantifier regex and fails on invalid actual YAML", func(t *testing.T) {
@@ -546,16 +627,21 @@ func TestMatcherEdgeCasesAndEmbeddedSupport(t *testing.T) {
 		// given: an expected YAML file with a double-quoted regex containing a brace quantifier
 		dir := t.TempDir()
 		yamlPath := filepath.Join(dir, "regex.yaml")
-		testastic.RequireNoError(t, os.WriteFile(yamlPath,
-			[]byte("code: {{regex \"^\\d{2,4}$\"}}\nstatus: old\n"), 0o600))
+		writeTestFile(t, yamlPath, "code: {{regex \"^\\d{2,4}$\"}}\nstatus: old\n")
 
 		// when: updating with a changed status field
 		testastic.AssertYAML(t, yamlPath, "code: \"123\"\nstatus: new\n", testastic.Update())
 
 		// then: the updated YAML unquotes the brace-quantifier regex cleanly and passes re-assertion
 		content, err := os.ReadFile(yamlPath)
-		testastic.RequireNoError(t, err)
-		testastic.Contains(t, string(content), `code: {{regex "^\d{2,4}$"}}`)
+		if err != nil {
+			t.Fatalf("failed to read updated YAML: %v", err)
+		}
+
+		if !strings.Contains(string(content), `code: {{regex "^\d{2,4}$"}}`) {
+			t.Errorf("expected unquoted brace-quantifier regex, got:\n%s", content)
+		}
+
 		testastic.AssertYAML(t, yamlPath, "code: \"4567\"\nstatus: new\n")
 
 		// when: creating a missing expected YAML file from invalid YAML
@@ -564,10 +650,14 @@ func TestMatcherEdgeCasesAndEmbeddedSupport(t *testing.T) {
 		testastic.AssertYAML(mtInvalid, missingPath, "a: [1, 2\n", testastic.Update())
 
 		// then: it fails fatally without writing a corrupt file
-		testastic.True(t, mtInvalid.fatal)
+		if !mtInvalid.fatal {
+			t.Error("expected invalid actual YAML to fail fatally")
+		}
 
 		_, statErr := os.Stat(missingPath)
-		testastic.True(t, os.IsNotExist(statErr))
+		if !os.IsNotExist(statErr) {
+			t.Errorf("expected corrupt file not to be created, stat err=%v", statErr)
+		}
 	})
 
 	t.Run("JSON and double-quoted YAML updates round-trip escaped matchers without double escaping", func(t *testing.T) {
@@ -587,8 +677,8 @@ func TestMatcherEdgeCasesAndEmbeddedSupport(t *testing.T) {
 }`
 		expectedYAML := "msg: \"state={{oneOf \\\"active\\\" \\\"pending\\\"}}\"\nlabel: old\n"
 
-		testastic.RequireNoError(t, os.WriteFile(jsonPath, []byte(expectedJSON), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(yamlPath, []byte(expectedYAML), 0o600))
+		writeTestFile(t, jsonPath, expectedJSON)
+		writeTestFile(t, yamlPath, expectedYAML)
 
 		actualJSON := `{"status":"active","code":"123","email":"a@example.com","msg":"state=pending","label":"new"}`
 		actualYAML := "msg: \"state=pending\"\nlabel: new\n"
@@ -608,7 +698,7 @@ func TestMatcherEdgeCasesAndEmbeddedSupport(t *testing.T) {
 
 		// given: an expected JSON file with an embedded matcher inside an object key
 		path := filepath.Join(t.TempDir(), "key.json")
-		testastic.RequireNoError(t, os.WriteFile(path, []byte(`{"user-{{anyInt}}": "alice"}`), 0o600))
+		writeTestFile(t, path, `{"user-{{anyInt}}": "alice"}`)
 
 		mt := &mockT{}
 
@@ -616,8 +706,13 @@ func TestMatcherEdgeCasesAndEmbeddedSupport(t *testing.T) {
 		testastic.AssertJSON(mt, path, `{"user-1": "alice"}`)
 
 		// then: it fails fatally as invalid JSON rather than comparing against a placeholder key
-		testastic.True(t, mt.fatal)
-		testastic.NotContains(t, mt.message, "__TESTASTIC_")
+		if !mt.fatal {
+			t.Error("expected embedded matcher in JSON key to fail fatally")
+		}
+
+		if strings.Contains(mt.message, "__TESTASTIC_") {
+			t.Errorf("internal placeholder leaked in error:\n%s", mt.message)
+		}
 	})
 
 	t.Run("YAML lexer handles block-scalar regexes, apostrophe keys, and multiline quotes", func(t *testing.T) {
@@ -632,8 +727,8 @@ func TestMatcherEdgeCasesAndEmbeddedSupport(t *testing.T) {
 		quotedExpected := "user's: \"state={{oneOf \\\"active\\\" \\\"pending\\\"}}\"\n" +
 			"msg: \"hello\n  {{oneOf \\\"active\\\" \\\"pending\\\"}}\"\nlabel: old\n"
 
-		testastic.RequireNoError(t, os.WriteFile(blockPath, []byte(blockExpected), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(quotedPath, []byte(quotedExpected), 0o600))
+		writeTestFile(t, blockPath, blockExpected)
+		writeTestFile(t, quotedPath, quotedExpected)
 
 		// when: asserting and updating both YAML files
 		testastic.AssertYAML(t, blockPath, "script: |\n  echo \"foo\"\nlabel: old\n")
@@ -652,7 +747,7 @@ func TestMatcherEdgeCasesAndEmbeddedSupport(t *testing.T) {
 
 		// given: an expected YAML file with a matcher inside a mapping key
 		path := filepath.Join(t.TempDir(), "key.yaml")
-		testastic.RequireNoError(t, os.WriteFile(path, []byte("user-{{anyInt}}: alice\n"), 0o600))
+		writeTestFile(t, path, "user-{{anyInt}}: alice\n")
 
 		mt := &mockT{}
 
@@ -660,9 +755,17 @@ func TestMatcherEdgeCasesAndEmbeddedSupport(t *testing.T) {
 		testastic.AssertYAML(mt, path, "user-1: alice\n")
 
 		// then: it fails fatally with a clear error and no leaked placeholder
-		testastic.True(t, mt.fatal)
-		testastic.Contains(t, mt.message, "matchers are not supported in map keys")
-		testastic.NotContains(t, mt.message, "__TESTASTIC_")
+		if !mt.fatal {
+			t.Error("expected matcher in YAML map key to fail fatally")
+		}
+
+		if !strings.Contains(mt.message, "matchers are not supported in map keys") {
+			t.Errorf("expected map key matcher error, got:\n%s", mt.message)
+		}
+
+		if strings.Contains(mt.message, "__TESTASTIC_") {
+			t.Errorf("internal placeholder leaked in error:\n%s", mt.message)
+		}
 	})
 }
 
@@ -670,7 +773,9 @@ func mustMarshalJSONString(t *testing.T, value string) string {
 	t.Helper()
 
 	encoded, err := json.Marshal(value)
-	testastic.RequireNoError(t, err)
+	if err != nil {
+		t.Fatalf("failed to marshal JSON string %q: %v", value, err)
+	}
 
 	return string(encoded)
 }
@@ -716,8 +821,8 @@ func TestAnyURLMatcherValidation(t *testing.T) {
 		wholePath := filepath.Join(dir, "whole.json")
 		embeddedPath := filepath.Join(dir, "embedded.json")
 
-		testastic.RequireNoError(t, os.WriteFile(wholePath, []byte(`{"url": "{{anyURL}}"}`), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(embeddedPath, []byte(`{"msg": "visit {{anyURL}} now"}`), 0o600))
+		writeTestFile(t, wholePath, `{"url": "{{anyURL}}"}`)
+		writeTestFile(t, embeddedPath, `{"msg": "visit {{anyURL}} now"}`)
 
 		// when: asserting valid URLs against both templates
 		// then: every valid URL matches
@@ -731,27 +836,39 @@ func TestAnyURLMatcherValidation(t *testing.T) {
 		for _, candidate := range invalidURLs {
 			mtWhole := &mockT{}
 			testastic.AssertJSON(mtWhole, wholePath, `{"url": `+mustMarshalJSONString(t, candidate)+`}`)
-			testastic.True(t, mtWhole.failed)
-			testastic.False(t, mtWhole.fatal)
+
+			if !mtWhole.failed || mtWhole.fatal {
+				t.Errorf("JSON whole %q: got failed=%v fatal=%v, want failed=true fatal=false",
+					candidate, mtWhole.failed, mtWhole.fatal)
+			}
 
 			mtEmbedded := &mockT{}
 			testastic.AssertJSON(mtEmbedded, embeddedPath, `{"msg": `+mustMarshalJSONString(t, "visit "+candidate+" now")+`}`)
-			testastic.True(t, mtEmbedded.failed)
-			testastic.False(t, mtEmbedded.fatal)
+
+			if !mtEmbedded.failed || mtEmbedded.fatal {
+				t.Errorf("JSON embedded %q: got failed=%v fatal=%v, want failed=true fatal=false",
+					candidate, mtEmbedded.failed, mtEmbedded.fatal)
+			}
 		}
 
 		for _, rawActual := range []string{`{"url": 123}`, `{"url": null}`} {
 			mtNonString := &mockT{}
 			testastic.AssertJSON(mtNonString, wholePath, rawActual)
-			testastic.True(t, mtNonString.failed)
-			testastic.False(t, mtNonString.fatal)
+
+			if !mtNonString.failed || mtNonString.fatal {
+				t.Errorf("JSON whole %s: got failed=%v fatal=%v, want failed=true fatal=false",
+					rawActual, mtNonString.failed, mtNonString.fatal)
+			}
 		}
 
 		for _, rawActual := range []string{`{"msg": 123}`, `{"msg": null}`} {
 			mtNonString := &mockT{}
 			testastic.AssertJSON(mtNonString, embeddedPath, rawActual)
-			testastic.True(t, mtNonString.failed)
-			testastic.False(t, mtNonString.fatal)
+
+			if !mtNonString.failed || mtNonString.fatal {
+				t.Errorf("JSON embedded %s: got failed=%v fatal=%v, want failed=true fatal=false",
+					rawActual, mtNonString.failed, mtNonString.fatal)
+			}
 		}
 	})
 
@@ -763,8 +880,8 @@ func TestAnyURLMatcherValidation(t *testing.T) {
 		wholePath := filepath.Join(dir, "whole.yaml")
 		embeddedPath := filepath.Join(dir, "embedded.yaml")
 
-		testastic.RequireNoError(t, os.WriteFile(wholePath, []byte("url: {{anyURL}}\n"), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(embeddedPath, []byte("msg: \"visit {{anyURL}} now\"\n"), 0o600))
+		writeTestFile(t, wholePath, "url: {{anyURL}}\n")
+		writeTestFile(t, embeddedPath, "msg: \"visit {{anyURL}} now\"\n")
 
 		// when: asserting valid URLs against both templates
 		// then: every valid URL matches
@@ -778,27 +895,39 @@ func TestAnyURLMatcherValidation(t *testing.T) {
 		for _, candidate := range invalidURLs {
 			mtWhole := &mockT{}
 			testastic.AssertYAML(mtWhole, wholePath, "url: "+mustMarshalJSONString(t, candidate)+"\n")
-			testastic.True(t, mtWhole.failed)
-			testastic.False(t, mtWhole.fatal)
+
+			if !mtWhole.failed || mtWhole.fatal {
+				t.Errorf("YAML whole %q: got failed=%v fatal=%v, want failed=true fatal=false",
+					candidate, mtWhole.failed, mtWhole.fatal)
+			}
 
 			mtEmbedded := &mockT{}
 			testastic.AssertYAML(mtEmbedded, embeddedPath, "msg: "+mustMarshalJSONString(t, "visit "+candidate+" now")+"\n")
-			testastic.True(t, mtEmbedded.failed)
-			testastic.False(t, mtEmbedded.fatal)
+
+			if !mtEmbedded.failed || mtEmbedded.fatal {
+				t.Errorf("YAML embedded %q: got failed=%v fatal=%v, want failed=true fatal=false",
+					candidate, mtEmbedded.failed, mtEmbedded.fatal)
+			}
 		}
 
 		for _, rawActual := range []string{"url: 123\n", "url: null\n"} {
 			mtNonString := &mockT{}
 			testastic.AssertYAML(mtNonString, wholePath, rawActual)
-			testastic.True(t, mtNonString.failed)
-			testastic.False(t, mtNonString.fatal)
+
+			if !mtNonString.failed || mtNonString.fatal {
+				t.Errorf("YAML whole %q: got failed=%v fatal=%v, want failed=true fatal=false",
+					rawActual, mtNonString.failed, mtNonString.fatal)
+			}
 		}
 
 		for _, rawActual := range []string{"msg: 123\n", "msg: null\n"} {
 			mtNonString := &mockT{}
 			testastic.AssertYAML(mtNonString, embeddedPath, rawActual)
-			testastic.True(t, mtNonString.failed)
-			testastic.False(t, mtNonString.fatal)
+
+			if !mtNonString.failed || mtNonString.fatal {
+				t.Errorf("YAML embedded %q: got failed=%v fatal=%v, want failed=true fatal=false",
+					rawActual, mtNonString.failed, mtNonString.fatal)
+			}
 		}
 	})
 
@@ -812,11 +941,10 @@ func TestAnyURLMatcherValidation(t *testing.T) {
 		embeddedAttrPath := filepath.Join(dir, "embedded_attr.html")
 		embeddedTextPath := filepath.Join(dir, "embedded_text.html")
 
-		testastic.RequireNoError(t, os.WriteFile(wholeAttrPath, []byte(`<a href="{{anyURL}}">link</a>`), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(wholeTextPath, []byte(`<p>{{anyURL}}</p>`), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(embeddedAttrPath,
-			[]byte(`<a href="redirect?next={{anyURL}}">link</a>`), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(embeddedTextPath, []byte(`<p>visit {{anyURL}} now</p>`), 0o600))
+		writeTestFile(t, wholeAttrPath, `<a href="{{anyURL}}">link</a>`)
+		writeTestFile(t, wholeTextPath, `<p>{{anyURL}}</p>`)
+		writeTestFile(t, embeddedAttrPath, `<a href="redirect?next={{anyURL}}">link</a>`)
+		writeTestFile(t, embeddedTextPath, `<p>visit {{anyURL}} now</p>`)
 
 		// when: asserting valid URLs against all templates
 		// then: every valid URL matches
@@ -841,8 +969,11 @@ func TestAnyURLMatcherValidation(t *testing.T) {
 			} {
 				mt := &mockT{}
 				testastic.AssertHTML(mt, tc.path, tc.actual)
-				testastic.True(t, mt.failed)
-				testastic.False(t, mt.fatal)
+
+				if !mt.failed || mt.fatal {
+					t.Errorf("HTML %q (%s): got failed=%v fatal=%v, want failed=true fatal=false",
+						candidate, tc.path, mt.failed, mt.fatal)
+				}
 			}
 		}
 	})
@@ -855,8 +986,8 @@ func TestAnyURLMatcherValidation(t *testing.T) {
 		wholePath := filepath.Join(dir, "whole.txt")
 		embeddedPath := filepath.Join(dir, "embedded.txt")
 
-		testastic.RequireNoError(t, os.WriteFile(wholePath, []byte("{{anyURL}}\n"), 0o600))
-		testastic.RequireNoError(t, os.WriteFile(embeddedPath, []byte("visit {{anyURL}} now\n"), 0o600))
+		writeTestFile(t, wholePath, "{{anyURL}}\n")
+		writeTestFile(t, embeddedPath, "visit {{anyURL}} now\n")
 
 		// when: asserting valid URLs against both templates
 		// then: every valid URL matches
@@ -870,13 +1001,19 @@ func TestAnyURLMatcherValidation(t *testing.T) {
 		for _, candidate := range invalidURLs {
 			mtWhole := &mockT{}
 			testastic.AssertFile(mtWhole, wholePath, candidate+"\n")
-			testastic.True(t, mtWhole.failed)
-			testastic.False(t, mtWhole.fatal)
+
+			if !mtWhole.failed || mtWhole.fatal {
+				t.Errorf("file whole %q: got failed=%v fatal=%v, want failed=true fatal=false",
+					candidate, mtWhole.failed, mtWhole.fatal)
+			}
 
 			mtEmbedded := &mockT{}
 			testastic.AssertFile(mtEmbedded, embeddedPath, "visit "+candidate+" now\n")
-			testastic.True(t, mtEmbedded.failed)
-			testastic.False(t, mtEmbedded.fatal)
+
+			if !mtEmbedded.failed || mtEmbedded.fatal {
+				t.Errorf("file embedded %q: got failed=%v fatal=%v, want failed=true fatal=false",
+					candidate, mtEmbedded.failed, mtEmbedded.fatal)
+			}
 		}
 	})
 }

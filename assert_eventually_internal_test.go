@@ -24,7 +24,9 @@ func TestRunEventuallyCheck_DoesNotStartAfterDeadline(t *testing.T) {
 	}, results, done, check, time.Now().Add(-time.Second))
 
 	// then: the callback does not run or produce a result
-	Equal(t, int32(0), calls.Load())
+	if got := calls.Load(); got != 0 {
+		t.Errorf("got %d calls, want 0", got)
+	}
 
 	select {
 	case <-results:
@@ -52,7 +54,9 @@ func TestRunEventuallyCheck_DoesNotStartAfterCancellation(t *testing.T) {
 	}, results, done, check, time.Now().Add(time.Hour))
 
 	// then: the callback does not run or produce a result
-	Equal(t, int32(0), calls.Load())
+	if got := calls.Load(); got != 0 {
+		t.Errorf("got %d calls, want 0", got)
+	}
 
 	select {
 	case <-results:

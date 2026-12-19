@@ -2,12 +2,14 @@ package testastic_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -164,10 +166,14 @@ func doGet(t *testing.T, url string) *http.Response {
 	t.Helper()
 
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
-	testastic.NoError(t, err)
+	if err != nil {
+		t.Fatalf("failed to create GET request for %s: %v", url, err)
+	}
 
 	resp, err := http.DefaultClient.Do(req)
-	testastic.NoError(t, err)
+	if err != nil {
+		t.Fatalf("GET %s failed: %v", url, err)
+	}
 
 	return resp
 }
@@ -190,8 +196,24 @@ func TestBinaryStart(t *testing.T) {
 		defer resp.Body.Close() //nolint:errcheck // test cleanup
 
 		// then: the response matches the expected JSON
-		testastic.Equal(t, http.StatusOK, resp.StatusCode)
-		testastic.AssertJSON(t, "testdata/service_data.expected.json", resp.Body)
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("got status %d, want %d", resp.StatusCode, http.StatusOK)
+		}
+
+		var got map[string]any
+
+		err := json.NewDecoder(resp.Body).Decode(&got)
+		if err != nil {
+			t.Fatalf("failed to decode /data JSON: %v", err)
+		}
+
+		want := map[string]any{
+			"message": "hello",
+			"version": "1.0.0",
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("got /data payload %#v, want %#v", got, want)
+		}
 	})
 
 	t.Run("bounds stdout and stderr captured after readiness", func(t *testing.T) {
@@ -221,8 +243,14 @@ func TestBinaryStart(t *testing.T) {
 
 		// then: both captured streams are bounded and report truncation
 		output := mt.loggedOutput()
-		testastic.Equal(t, 2, strings.Count(output, truncationMarker))
-		testastic.True(t, len(output) < 2*(captureBytes+len(truncationMarker))+256)
+		if got := strings.Count(output, truncationMarker); got != 2 {
+			t.Errorf("got %d truncation markers, want 2", got)
+		}
+
+		maxLen := 2*(captureBytes+len(truncationMarker)) + 256
+		if len(output) >= maxLen {
+			t.Errorf("logged output length %d exceeded bound %d", len(output), maxLen)
+		}
 	})
 
 	t.Run("collects coverage data", func(t *testing.T) {
@@ -244,9 +272,15 @@ func TestBinaryStart(t *testing.T) {
 
 		// then: coverage data is written and contains actual counter data
 		cmd := exec.CommandContext(t.Context(), "go", "tool", "covdata", "percent", "-i="+proc.CoverDir())
+
 		output, err := cmd.CombinedOutput()
-		testastic.NoError(t, err)
-		testastic.True(t, len(output) > 0)
+		if err != nil {
+			t.Fatalf("covdata percent failed: %v\n%s", err, output)
+		}
+
+		if len(output) == 0 {
+			t.Error("expected non-empty covdata percent output")
+		}
 	})
 
 	t.Run("pre-built binary", func(t *testing.T) {
@@ -279,7 +313,9 @@ func TestBinaryStart(t *testing.T) {
 		resp.Body.Close() //nolint:errcheck // test cleanup
 
 		// then: the process responds successfully
-		testastic.Equal(t, http.StatusOK, resp.StatusCode)
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("got status %d, want %d", resp.StatusCode, http.StatusOK)
+		}
 	})
 
 	t.Run("custom ready check func", func(t *testing.T) {
@@ -317,7 +353,9 @@ func TestBinaryStart(t *testing.T) {
 		resp.Body.Close() //nolint:errcheck // test cleanup
 
 		// then: the process is reachable
-		testastic.Equal(t, http.StatusOK, resp.StatusCode)
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("got status %d, want %d", resp.StatusCode, http.StatusOK)
+		}
 	})
 
 	t.Run("port-less process with ready func", func(t *testing.T) {
@@ -349,7 +387,9 @@ func TestBinaryStart(t *testing.T) {
 		)
 
 		// then: URL returns empty and the process is running
-		testastic.Equal(t, "", proc.URL())
+		if proc.URL() != "" {
+			t.Errorf("got URL %q, want empty", proc.URL())
+		}
 	})
 
 	t.Run("stop is idempotent", func(t *testing.T) {
@@ -392,8 +432,13 @@ func TestBinaryStart(t *testing.T) {
 
 		// then: the test fails with an early exit message
 		fatal, msg := mt.result()
-		testastic.True(t, fatal)
-		testastic.Contains(t, msg, "process exited before becoming ready")
+		if !fatal {
+			t.Error("expected early exit to fail fatally")
+		}
+
+		if !strings.Contains(msg, "process exited before becoming ready") {
+			t.Errorf("unexpected error message: %s", msg)
+		}
 	})
 
 	t.Run("reports build failure", func(t *testing.T) {
@@ -408,15 +453,25 @@ func TestBinaryStart(t *testing.T) {
 
 		// then: the test fails with a build error
 		fatal, msg := mt.result()
-		testastic.True(t, fatal)
-		testastic.Contains(t, msg, "go build failed")
+		if !fatal {
+			t.Error("expected build failure to fail fatally")
+		}
+
+		if !strings.Contains(msg, "go build failed") {
+			t.Errorf("unexpected error message: %s", msg)
+		}
 	})
 
 	t.Run("custom cover dir", func(t *testing.T) {
 		// given: a config with an explicit CoverDir
 		port := nextPort()
 		coverDir := filepath.Join(t.TempDir(), "my-coverage")
-		testastic.NoError(t, os.MkdirAll(coverDir, 0o750))
+
+		err := os.MkdirAll(coverDir, 0o750)
+		if err != nil {
+			t.Fatalf("failed to create coverDir: %v", err)
+		}
+
 		binary := testastic.BuildBinary(t, "./testdata/testservice")
 
 		proc := binary.Start(t,
@@ -433,11 +488,18 @@ func TestBinaryStart(t *testing.T) {
 		proc.Stop()
 
 		// then: the returned CoverDir matches and contains coverage data
-		testastic.Equal(t, coverDir, proc.CoverDir())
+		if proc.CoverDir() != coverDir {
+			t.Errorf("got CoverDir %q, want %q", proc.CoverDir(), coverDir)
+		}
 
 		entries, err := os.ReadDir(coverDir)
-		testastic.NoError(t, err)
-		testastic.True(t, len(entries) > 0)
+		if err != nil {
+			t.Fatalf("failed to read coverDir: %v", err)
+		}
+
+		if len(entries) == 0 {
+			t.Error("expected coverage data entries in coverDir")
+		}
 	})
 
 	t.Run("only exposes the fixture test environment variable", func(t *testing.T) {
@@ -459,11 +521,18 @@ func TestBinaryStart(t *testing.T) {
 		defer resp.Body.Close() //nolint:errcheck // test cleanup
 
 		body, err := io.ReadAll(resp.Body)
-		testastic.NoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to read /env response: %v", err)
+		}
 
 		// then: only the fixed fixture value is exposed
-		testastic.Equal(t, http.StatusOK, resp.StatusCode)
-		testastic.Equal(t, "hello-from-test", string(body))
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("got status %d, want %d", resp.StatusCode, http.StatusOK)
+		}
+
+		if string(body) != "hello-from-test" {
+			t.Errorf("got body %q, want %q", string(body), "hello-from-test")
+		}
 	})
 
 	t.Run("args are passed to the process", func(t *testing.T) {
@@ -486,18 +555,38 @@ func TestBinaryStart(t *testing.T) {
 		defer resp.Body.Close() //nolint:errcheck // test cleanup
 
 		body, err := io.ReadAll(resp.Body)
-		testastic.RequireNoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to read /args response: %v", err)
+		}
 
 		// then: the process receives all appended arguments and environment variables
-		testastic.Equal(t, http.StatusOK, resp.StatusCode)
-		testastic.AssertJSON(t, "testdata/json/process_args.json", body)
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("got status %d, want %d", resp.StatusCode, http.StatusOK)
+		}
+
+		var gotArgs []string
+
+		err = json.Unmarshal(body, &gotArgs)
+		if err != nil {
+			t.Fatalf("failed to decode /args JSON: %v", err)
+		}
+
+		wantArgs := []string{"--mode=test", "--feature=alpha"}
+		if !slices.Equal(gotArgs, wantArgs) {
+			t.Errorf("got args %v, want %v", gotArgs, wantArgs)
+		}
 
 		envResp := doGet(t, proc.URL()+"/env")
 		defer envResp.Body.Close() //nolint:errcheck // test cleanup
 
 		envBody, err := io.ReadAll(envResp.Body)
-		testastic.RequireNoError(t, err)
-		testastic.Contains(t, string(envBody), "appended-env")
+		if err != nil {
+			t.Fatalf("failed to read /env response: %v", err)
+		}
+
+		if !strings.Contains(string(envBody), "appended-env") {
+			t.Errorf("expected /env response to contain %q, got %q", "appended-env", string(envBody))
+		}
 	})
 
 	t.Run("build args are passed to go build", func(t *testing.T) {
@@ -520,11 +609,18 @@ func TestBinaryStart(t *testing.T) {
 		defer resp.Body.Close() //nolint:errcheck // test cleanup
 
 		body, err := io.ReadAll(resp.Body)
-		testastic.NoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to read /build-info response: %v", err)
+		}
 
 		// then: the build-time value is embedded in the binary
-		testastic.Equal(t, http.StatusOK, resp.StatusCode)
-		testastic.Equal(t, "custom-build-stamp", string(body))
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("got status %d, want %d", resp.StatusCode, http.StatusOK)
+		}
+
+		if string(body) != "custom-build-stamp" {
+			t.Errorf("got build stamp %q, want %q", string(body), "custom-build-stamp")
+		}
 	})
 
 	t.Run("work dir is used for build and process", func(t *testing.T) {
@@ -547,11 +643,19 @@ func TestBinaryStart(t *testing.T) {
 		defer resp.Body.Close() //nolint:errcheck // test cleanup
 
 		body, err := io.ReadAll(resp.Body)
-		testastic.NoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to read /cwd response: %v", err)
+		}
 
 		// then: the process runs in the configured working directory
-		testastic.Equal(t, http.StatusOK, resp.StatusCode)
-		testastic.HasSuffix(t, string(body), string(filepath.Separator)+"testdata")
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("got status %d, want %d", resp.StatusCode, http.StatusOK)
+		}
+
+		wantSuffix := string(filepath.Separator) + "testdata"
+		if !strings.HasSuffix(string(body), wantSuffix) {
+			t.Errorf("expected cwd %q to end with %q", string(body), wantSuffix)
+		}
 	})
 
 	t.Run("honors t.Chdir when WithWorkDir is omitted", func(t *testing.T) {
@@ -559,8 +663,11 @@ func TestBinaryStart(t *testing.T) {
 		port := nextPort()
 		binary := testastic.BuildBinary(t, "./testdata/testservice")
 		tempDir := t.TempDir()
+
 		tempDirInfo, err := os.Stat(tempDir)
-		testastic.RequireNoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to stat temp dir: %v", err)
+		}
 
 		t.Chdir(tempDir)
 
@@ -576,14 +683,23 @@ func TestBinaryStart(t *testing.T) {
 		defer resp.Body.Close() //nolint:errcheck // test cleanup
 
 		body, err := io.ReadAll(resp.Body)
-		testastic.RequireNoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to read /cwd response: %v", err)
+		}
 
 		// then: the process runs in the active temp directory
-		testastic.Equal(t, http.StatusOK, resp.StatusCode)
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("got status %d, want %d", resp.StatusCode, http.StatusOK)
+		}
 
 		actualDirInfo, err := os.Stat(string(body))
-		testastic.RequireNoError(t, err)
-		testastic.True(t, os.SameFile(tempDirInfo, actualDirInfo))
+		if err != nil {
+			t.Fatalf("failed to stat actual dir %q: %v", string(body), err)
+		}
+
+		if !os.SameFile(tempDirInfo, actualDirInfo) {
+			t.Errorf("got cwd %q, want same file as %q", string(body), tempDir)
+		}
 	})
 
 	t.Run("NewBinary honors t.Chdir when wrapped from another package", func(t *testing.T) {
@@ -592,8 +708,11 @@ func TestBinaryStart(t *testing.T) {
 		built := testastic.BuildBinary(t, "./testdata/testservice")
 		binary := buildhelper.NewBinary(built.Path())
 		tempDir := t.TempDir()
+
 		tempDirInfo, err := os.Stat(tempDir)
-		testastic.RequireNoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to stat temp dir: %v", err)
+		}
 
 		t.Chdir(tempDir)
 
@@ -609,14 +728,23 @@ func TestBinaryStart(t *testing.T) {
 		defer resp.Body.Close() //nolint:errcheck // test cleanup
 
 		body, err := io.ReadAll(resp.Body)
-		testastic.RequireNoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to read /cwd response: %v", err)
+		}
 
 		// then: the process runs in the active temp directory
-		testastic.Equal(t, http.StatusOK, resp.StatusCode)
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("got status %d, want %d", resp.StatusCode, http.StatusOK)
+		}
 
 		actualDirInfo, err := os.Stat(string(body))
-		testastic.RequireNoError(t, err)
-		testastic.True(t, os.SameFile(tempDirInfo, actualDirInfo))
+		if err != nil {
+			t.Fatalf("failed to stat actual dir %q: %v", string(body), err)
+		}
+
+		if !os.SameFile(tempDirInfo, actualDirInfo) {
+			t.Errorf("got cwd %q, want same file as %q", string(body), tempDir)
+		}
 	})
 
 	t.Run("explicit WithWorkDir overrides t.Chdir", func(t *testing.T) {
@@ -625,8 +753,11 @@ func TestBinaryStart(t *testing.T) {
 		binary := testastic.BuildBinary(t, "./testdata/testservice")
 		chdirDir := t.TempDir()
 		customDir := t.TempDir()
+
 		customDirInfo, err := os.Stat(customDir)
-		testastic.RequireNoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to stat custom dir: %v", err)
+		}
 
 		t.Chdir(chdirDir)
 
@@ -643,14 +774,23 @@ func TestBinaryStart(t *testing.T) {
 		defer resp.Body.Close() //nolint:errcheck // test cleanup
 
 		body, err := io.ReadAll(resp.Body)
-		testastic.RequireNoError(t, err)
+		if err != nil {
+			t.Fatalf("failed to read /cwd response: %v", err)
+		}
 
 		// then: the process runs in the explicit WithWorkDir directory
-		testastic.Equal(t, http.StatusOK, resp.StatusCode)
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("got status %d, want %d", resp.StatusCode, http.StatusOK)
+		}
 
 		actualDirInfo, err := os.Stat(string(body))
-		testastic.RequireNoError(t, err)
-		testastic.True(t, os.SameFile(customDirInfo, actualDirInfo))
+		if err != nil {
+			t.Fatalf("failed to stat actual dir %q: %v", string(body), err)
+		}
+
+		if !os.SameFile(customDirInfo, actualDirInfo) {
+			t.Errorf("got cwd %q, want same file as %q", string(body), customDir)
+		}
 	})
 
 	t.Run("pre-cancelled context", func(t *testing.T) {
@@ -676,7 +816,9 @@ func TestBinaryStart(t *testing.T) {
 
 		// then: the test fails (process never becomes ready)
 		fatal, _ := mt.result()
-		testastic.True(t, fatal)
+		if !fatal {
+			t.Error("expected pre-cancelled context to fail fatally")
+		}
 	})
 
 	t.Run("context timeout during readiness", func(t *testing.T) {
@@ -703,7 +845,9 @@ func TestBinaryStart(t *testing.T) {
 
 		// then: the test fails because the context expired during polling
 		fatal, _ := mt.result()
-		testastic.True(t, fatal)
+		if !fatal {
+			t.Error("expected context timeout during readiness to fail fatally")
+		}
 	})
 
 	t.Run("cleanup stops process after readiness timeout", func(t *testing.T) {
@@ -727,15 +871,38 @@ func TestBinaryStart(t *testing.T) {
 		})
 
 		fatal, msg := mt.result()
-		testastic.True(t, fatal)
-		testastic.Contains(t, msg, "process not ready")
+		if !fatal {
+			t.Error("expected readiness timeout to fail fatally")
+		}
+
+		if !strings.Contains(msg, "process not ready") {
+			t.Errorf("unexpected error message: %s", msg)
+		}
 
 		mt.cleanup()
 
 		// then: the registered cleanup stopped the process without relying on parent context cancellation
-		testastic.Eventually(t, func() bool {
-			return !processResponds(t, port)
-		}, 2*time.Second, testastic.WithInterval(25*time.Millisecond))
+		deadline := time.Now().Add(2 * time.Second)
+		stopped := !processResponds(t, port)
+
+		if !stopped {
+			ticker := time.NewTicker(25 * time.Millisecond)
+			defer ticker.Stop()
+
+			for time.Now().Before(deadline) {
+				<-ticker.C
+
+				if !processResponds(t, port) {
+					stopped = true
+
+					break
+				}
+			}
+		}
+
+		if !stopped {
+			t.Errorf("process on port %d still responding after cleanup", port)
+		}
 	})
 }
 
@@ -768,9 +935,17 @@ func TestBinaryStartReadyTimeoutBoundsChecker(t *testing.T) {
 
 	// then: startup times out and the checker received a deadline
 	fatal, msg := mt.result()
-	testastic.True(t, fatal)
-	testastic.True(t, <-hasDeadline)
-	testastic.Contains(t, msg, "process not ready after 100ms")
+	if !fatal {
+		t.Error("expected readiness timeout to fail fatally")
+	}
+
+	if !<-hasDeadline {
+		t.Error("expected readiness checker context to have a deadline")
+	}
+
+	if !strings.Contains(msg, "process not ready after 100ms") {
+		t.Errorf("unexpected error message: %s", msg)
+	}
 }
 
 func processResponds(t *testing.T, port int) bool {
@@ -817,13 +992,26 @@ func TestCollectSubprocessCoverage(t *testing.T) {
 
 		// then: the exported helper produces a valid text coverage profile
 		content, readErr := os.ReadFile(outputPath)
-		testastic.NoError(t, readErr)
-		testastic.True(t, len(content) > 0)
-		testastic.HasPrefix(t, string(content), "mode:")
+		if readErr != nil {
+			t.Fatalf("failed to read coverage output: %v", readErr)
+		}
+
+		if len(content) == 0 {
+			t.Error("expected non-empty coverage profile")
+		}
+
+		if !strings.HasPrefix(string(content), "mode:") {
+			t.Errorf("expected coverage profile to start with 'mode:', got %q", string(content))
+		}
 
 		cleanupContent, cleanupErr := os.ReadFile(cleanupPath)
-		testastic.NoError(t, cleanupErr)
-		testastic.Equal(t, "cleaned\n", string(cleanupContent))
+		if cleanupErr != nil {
+			t.Fatalf("failed to read cleanup marker: %v", cleanupErr)
+		}
+
+		if string(cleanupContent) != "cleaned\n" {
+			t.Errorf("got cleanup marker %q, want %q", string(cleanupContent), "cleaned\n")
+		}
 	})
 
 	t.Run("produces text profile from subprocess coverage", func(t *testing.T) {
@@ -836,7 +1024,11 @@ func TestCollectSubprocessCoverage(t *testing.T) {
 		// We can't use CollectSubprocessCoverage directly (needs *testing.M),
 		// so we test the same flow manually.
 		sharedDir := filepath.Join(t.TempDir(), "shared-coverage")
-		testastic.NoError(t, os.MkdirAll(sharedDir, 0o750))
+
+		err := os.MkdirAll(sharedDir, 0o750)
+		if err != nil {
+			t.Fatalf("failed to create shared coverage dir: %v", err)
+		}
 
 		// when: starting a process with WithCoverDir pointing to the shared dir
 		proc := binary.Start(t,
@@ -861,9 +1053,17 @@ func TestCollectSubprocessCoverage(t *testing.T) {
 		}
 
 		content, err := os.ReadFile(outputPath)
-		testastic.NoError(t, err)
-		testastic.True(t, len(content) > 0)
-		testastic.HasPrefix(t, string(content), "mode:")
+		if err != nil {
+			t.Fatalf("failed to read coverage profile: %v", err)
+		}
+
+		if len(content) == 0 {
+			t.Error("expected non-empty coverage profile")
+		}
+
+		if !strings.HasPrefix(string(content), "mode:") {
+			t.Errorf("expected coverage profile to start with 'mode:', got %q", string(content))
+		}
 	})
 }
 
@@ -885,8 +1085,13 @@ func TestBinaryStart_validation(t *testing.T) {
 
 		// then: the test fails with a GOCOVERDIR rejection message
 		fatal, msg := mt.result()
-		testastic.True(t, fatal)
-		testastic.Contains(t, msg, "must not include GOCOVERDIR")
+		if !fatal {
+			t.Error("expected GOCOVERDIR in WithEnv to fail fatally")
+		}
+
+		if !strings.Contains(msg, "must not include GOCOVERDIR") {
+			t.Errorf("unexpected error message: %s", msg)
+		}
 	})
 
 	t.Run("requires import path for BuildBinary", func(t *testing.T) {
@@ -901,8 +1106,13 @@ func TestBinaryStart_validation(t *testing.T) {
 
 		// then: the test fails with a missing import path message
 		fatal, msg := mt.result()
-		testastic.True(t, fatal)
-		testastic.Contains(t, msg, "requires importPath")
+		if !fatal {
+			t.Error("expected empty importPath to fail fatally")
+		}
+
+		if !strings.Contains(msg, "requires importPath") {
+			t.Errorf("unexpected error message: %s", msg)
+		}
 	})
 
 	t.Run("requires binary path for NewBinary", func(t *testing.T) {
@@ -917,8 +1127,13 @@ func TestBinaryStart_validation(t *testing.T) {
 
 		// then: the test fails with an empty binary path message
 		fatal, msg := mt.result()
-		testastic.True(t, fatal)
-		testastic.Contains(t, msg, "binary path is empty")
+		if !fatal {
+			t.Error("expected empty binary path to fail fatally")
+		}
+
+		if !strings.Contains(msg, "binary path is empty") {
+			t.Errorf("unexpected error message: %s", msg)
+		}
 	})
 
 	t.Run("requires ready check", func(t *testing.T) {
@@ -935,8 +1150,13 @@ func TestBinaryStart_validation(t *testing.T) {
 
 		// then: the test fails with a missing ready check message
 		fatal, msg := mt.result()
-		testastic.True(t, fatal)
-		testastic.Contains(t, msg, "requires readyCheck")
+		if !fatal {
+			t.Error("expected nil readyCheck to fail fatally")
+		}
+
+		if !strings.Contains(msg, "requires readyCheck") {
+			t.Errorf("unexpected error message: %s", msg)
+		}
 	})
 
 	t.Run("rejects negative ready timeout", func(t *testing.T) {
@@ -954,8 +1174,13 @@ func TestBinaryStart_validation(t *testing.T) {
 
 		// then: the test fails with a negative timeout message
 		fatal, msg := mt.result()
-		testastic.True(t, fatal)
-		testastic.Contains(t, msg, "WithReadyTimeout must not be negative")
+		if !fatal {
+			t.Error("expected negative WithReadyTimeout to fail fatally")
+		}
+
+		if !strings.Contains(msg, "WithReadyTimeout must not be negative") {
+			t.Errorf("unexpected error message: %s", msg)
+		}
 	})
 
 	t.Run("rejects negative ready interval", func(t *testing.T) {
@@ -973,8 +1198,13 @@ func TestBinaryStart_validation(t *testing.T) {
 
 		// then: the test fails with a negative interval message
 		fatal, msg := mt.result()
-		testastic.True(t, fatal)
-		testastic.Contains(t, msg, "WithReadyInterval must not be negative")
+		if !fatal {
+			t.Error("expected negative WithReadyInterval to fail fatally")
+		}
+
+		if !strings.Contains(msg, "WithReadyInterval must not be negative") {
+			t.Errorf("unexpected error message: %s", msg)
+		}
 	})
 
 	t.Run("rejects negative shutdown timeout", func(t *testing.T) {
@@ -992,8 +1222,13 @@ func TestBinaryStart_validation(t *testing.T) {
 
 		// then: the test fails with a negative timeout message
 		fatal, msg := mt.result()
-		testastic.True(t, fatal)
-		testastic.Contains(t, msg, "WithShutdownTimeout must not be negative")
+		if !fatal {
+			t.Error("expected negative WithShutdownTimeout to fail fatally")
+		}
+
+		if !strings.Contains(msg, "WithShutdownTimeout must not be negative") {
+			t.Errorf("unexpected error message: %s", msg)
+		}
 	})
 
 	t.Run("rejects invalid port values", func(t *testing.T) {
@@ -1010,8 +1245,13 @@ func TestBinaryStart_validation(t *testing.T) {
 			fatal, msg := mt.result()
 			mt.cleanup()
 
-			testastic.True(t, fatal)
-			testastic.Contains(t, msg, "WithPort must be between 1 and 65535")
+			if !fatal {
+				t.Errorf("port %d: expected WithPort to fail fatally", port)
+			}
+
+			if !strings.Contains(msg, "WithPort must be between 1 and 65535") {
+				t.Errorf("port %d: unexpected error message: %s", port, msg)
+			}
 		}
 	})
 }
@@ -1032,9 +1272,17 @@ func TestBuildBinary_ErrorWithoutStderr(t *testing.T) {
 
 	// then: the fatal error includes the underlying OS error instead of an empty message
 	fatal, msg := mt.result()
-	testastic.True(t, fatal)
-	testastic.Contains(t, msg, "go build failed:")
-	testastic.Contains(t, msg, "does-not-exist")
+	if !fatal {
+		t.Error("expected BuildBinary with missing work dir to fail fatally")
+	}
+
+	if !strings.Contains(msg, "go build failed:") {
+		t.Errorf("expected 'go build failed:' in message, got: %s", msg)
+	}
+
+	if !strings.Contains(msg, "does-not-exist") {
+		t.Errorf("expected missing dir name in message, got: %s", msg)
+	}
 }
 
 func TestBinary_NilReceiver(t *testing.T) {
@@ -1045,8 +1293,11 @@ func TestBinary_NilReceiver(t *testing.T) {
 
 	// when: calling Path and Cleanup on the nil receiver
 	// then: neither panics and Path returns empty string
-	testastic.NotPanics(t, func() {
-		testastic.Equal(t, "", nilBin.Path())
+	assertNoPanic(t, func() {
+		if got := nilBin.Path(); got != "" {
+			t.Errorf("got nilBin.Path()=%q, want empty", got)
+		}
+
 		nilBin.Cleanup()
 	})
 }
@@ -1066,8 +1317,13 @@ func TestHTTPCheck_NormalizationAndInvalidPorts(t *testing.T) {
 	defer proc.Stop()
 
 	// then: readiness succeeds and out-of-range HTTPCheck returns false
-	testastic.False(t, testastic.HTTPCheck(0, "/health").Check(t.Context()))
-	testastic.False(t, testastic.HTTPCheck(70000, "/health").Check(t.Context()))
+	if testastic.HTTPCheck(0, "/health").Check(t.Context()) {
+		t.Error("expected HTTPCheck on port 0 to return false")
+	}
+
+	if testastic.HTTPCheck(70000, "/health").Check(t.Context()) {
+		t.Error("expected HTTPCheck on port 70000 to return false")
+	}
 }
 
 func TestWaitForReady_ExitDuringBlockedCheck(t *testing.T) {
@@ -1102,10 +1358,21 @@ func TestWaitForReady_ExitDuringBlockedCheck(t *testing.T) {
 	// then: blockingCheck was active and Start failed promptly on process exit
 	fatal, msg := mt.result()
 
-	testastic.True(t, entered.Load())
-	testastic.True(t, fatal)
-	testastic.Contains(t, msg, "process exited before becoming ready")
-	testastic.Less(t, elapsed, 2*time.Second)
+	if !entered.Load() {
+		t.Error("expected blockingCheck to have started")
+	}
+
+	if !fatal {
+		t.Error("expected Start to fail fatally on process exit")
+	}
+
+	if !strings.Contains(msg, "process exited before becoming ready") {
+		t.Errorf("unexpected error message: %s", msg)
+	}
+
+	if elapsed >= 2*time.Second {
+		t.Errorf("expected Start to fail promptly on exit, took %v", elapsed)
+	}
 }
 
 func TestWaitForReady_PropagatesCheckPanic(t *testing.T) {
@@ -1121,13 +1388,25 @@ func TestWaitForReady_PropagatesCheckPanic(t *testing.T) {
 
 	// when: starting the process
 	// then: the panic is propagated to the calling goroutine rather than crashing unrecovered
-	testastic.Panics(t, func() {
+	didPanic := false
+
+	func() {
+		defer func() {
+			if recover() != nil {
+				didPanic = true
+			}
+		}()
+
 		testCLI.Start(mt,
 			panickingCheck,
 			testastic.WithArgs("sleep", "2s"),
 			testastic.WithShutdownTimeout(100*time.Millisecond),
 		)
-	})
+	}()
+
+	if !didPanic {
+		t.Error("expected Start to propagate ready check panic")
+	}
 }
 
 func TestBinaryStart_coverDir(t *testing.T) {
@@ -1159,8 +1438,14 @@ func TestBinaryStart_coverDir(t *testing.T) {
 		proc.Stop()
 
 		// then: the directory is created with valid coverage data and no GOCOVERDIR stderr errors
-		testastic.Equal(t, coverDir, proc.CoverDir())
-		testastic.NotContains(t, mt.loggedOutput(), "GOCOVERDIR")
+		if proc.CoverDir() != coverDir {
+			t.Errorf("got CoverDir %q, want %q", proc.CoverDir(), coverDir)
+		}
+
+		if strings.Contains(mt.loggedOutput(), "GOCOVERDIR") {
+			t.Errorf("did not expect GOCOVERDIR in process logs:\n%s", mt.loggedOutput())
+		}
+
 		assertValidCoverDir(t, coverDir)
 	})
 
@@ -1171,7 +1456,11 @@ func TestBinaryStart_coverDir(t *testing.T) {
 		port := nextPort()
 		coverDir := t.TempDir()
 		markerPath := filepath.Join(coverDir, "keep.txt")
-		testastic.RequireNoError(t, os.WriteFile(markerPath, []byte("keep"), 0o600))
+
+		err := os.WriteFile(markerPath, []byte("keep"), 0o600)
+		if err != nil {
+			t.Fatalf("failed to write marker file: %v", err)
+		}
 
 		binary := testastic.BuildBinary(t, "./testdata/testservice")
 
@@ -1189,11 +1478,19 @@ func TestBinaryStart_coverDir(t *testing.T) {
 		proc.Stop()
 
 		// then: the marker file remains intact and coverage data is written alongside it
-		testastic.Equal(t, coverDir, proc.CoverDir())
+		if proc.CoverDir() != coverDir {
+			t.Errorf("got CoverDir %q, want %q", proc.CoverDir(), coverDir)
+		}
 
 		markerContent, err := os.ReadFile(markerPath)
-		testastic.NoError(t, err)
-		testastic.Equal(t, "keep", string(markerContent))
+		if err != nil {
+			t.Fatalf("failed to read marker file: %v", err)
+		}
+
+		if string(markerContent) != "keep" {
+			t.Errorf("got marker %q, want %q", string(markerContent), "keep")
+		}
+
 		assertValidCoverDir(t, coverDir)
 	})
 
@@ -1202,7 +1499,11 @@ func TestBinaryStart_coverDir(t *testing.T) {
 
 		// given: a coverage directory path whose parent is an existing regular file
 		blocker := filepath.Join(t.TempDir(), "blocker")
-		testastic.RequireNoError(t, os.WriteFile(blocker, []byte("file"), 0o600))
+
+		err := os.WriteFile(blocker, []byte("file"), 0o600)
+		if err != nil {
+			t.Fatalf("failed to write blocker file: %v", err)
+		}
 
 		blockedCoverDir := filepath.Join(blocker, "child")
 		readyCheck := testastic.ReadyCheckFunc(func(context.Context) bool { return true })
@@ -1221,7 +1522,12 @@ func TestBinaryStart_coverDir(t *testing.T) {
 
 		// then: startup fails fatally with a coverage directory error before launching the process
 		fatal, msg := mt.result()
-		testastic.True(t, fatal)
-		testastic.Contains(t, msg, "failed to create coverage directory")
+		if !fatal {
+			t.Error("expected blocked WithCoverDir to fail fatally")
+		}
+
+		if !strings.Contains(msg, "failed to create coverage directory") {
+			t.Errorf("unexpected error message: %s", msg)
+		}
 	})
 }
