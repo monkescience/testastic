@@ -2,6 +2,7 @@ package testastic
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -20,8 +21,14 @@ const (
 	defaultReadyTimeout    = 10 * time.Second
 	defaultReadyInterval   = 100 * time.Millisecond
 	defaultShutdownTimeout = 5 * time.Second
-	httpCheckTimeout       = 1 * time.Second
 	maxTCPPort             = 65535
+)
+
+var (
+	_ ReadyChecker = ReadyCheckFunc(nil)
+	_ ReadyChecker = (*httpReadyChecker)(nil)
+
+	errInvalidHTTPCheckPort = errors.New("HTTPCheck port must be between 1 and 65535")
 )
 
 // ReadyChecker determines whether a process is ready to accept work.
@@ -35,46 +42,67 @@ type ReadyChecker interface {
 // This follows the same pattern as [http.HandlerFunc] for [http.Handler].
 type ReadyCheckFunc func(ctx context.Context) bool
 
-var _ ReadyChecker = ReadyCheckFunc(nil)
-
 // Check calls f(ctx).
 func (f ReadyCheckFunc) Check(ctx context.Context) bool {
 	return f(ctx)
 }
 
+type httpReadyChecker struct {
+	url           string
+	client        *http.Client
+	validationErr error
+}
+
+// Check performs a single HTTP GET probe against the configured endpoint using
+// ctx for cancellation and timeouts, returning true only on direct 2xx
+// responses without following redirects.
+func (c *httpReadyChecker) Check(ctx context.Context) bool {
+	if c == nil || c.validationErr != nil || c.client == nil {
+		return false
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url, nil)
+	if err != nil {
+		return false
+	}
+
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return false
+	}
+
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+
+	return resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices
+}
+
 // HTTPCheck returns a [ReadyChecker] that polls an HTTP endpoint until it
-// returns a 2xx status code. The endpoint is constructed as
-// http://localhost:<port><path> (e.g., HTTPCheck(8080, "/health")).
+// returns a direct 2xx status code without following redirects. The endpoint is
+// constructed as http://localhost:<port><path> (e.g., HTTPCheck(8080, "/health")),
+// prepending "/" when a non-empty path lacks a leading slash. Each probe uses
+// the readiness context directly for cancellation and timeouts. Passing a port
+// outside 1..65535 fails [Binary.Start] immediately during validation, while
+// direct Check calls return false.
 func HTTPCheck(port int, path string) ReadyChecker {
 	if port <= 0 || port > maxTCPPort {
-		return ReadyCheckFunc(func(context.Context) bool {
-			return false
-		})
+		return &httpReadyChecker{
+			validationErr: fmt.Errorf("%w, got %d", errInvalidHTTPCheckPort, port),
+		}
 	}
 
 	if path != "" && !strings.HasPrefix(path, "/") {
 		path = "/" + path
 	}
 
-	url := fmt.Sprintf("http://localhost:%d%s", port, path)
-	client := &http.Client{Timeout: httpCheckTimeout}
-
-	return ReadyCheckFunc(func(ctx context.Context) bool {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-		if err != nil {
-			return false
-		}
-
-		resp, err := client.Do(req)
-		if err != nil {
-			return false
-		}
-
-		_, _ = io.Copy(io.Discard, resp.Body)
-		_ = resp.Body.Close()
-
-		return resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices
-	})
+	return &httpReadyChecker{
+		url: fmt.Sprintf("http://localhost:%d%s", port, path),
+		client: &http.Client{
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
+	}
 }
 
 // BuildOption configures optional behavior for [BuildBinary] and
@@ -461,6 +489,12 @@ func validateProcessConfig(tb testing.TB, cfg *processConfig) bool {
 
 	if cfg.readyCheck == nil {
 		tb.Fatalf("testastic: Binary.Start requires readyCheck")
+
+		return false
+	}
+
+	if hc, ok := cfg.readyCheck.(*httpReadyChecker); ok && hc != nil && hc.validationErr != nil {
+		tb.Fatalf("testastic: %v", hc.validationErr)
 
 		return false
 	}

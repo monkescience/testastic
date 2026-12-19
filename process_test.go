@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1285,6 +1287,18 @@ func TestBinaryStart_validationNonExitingTB(t *testing.T) {
 			wantMessage: "requires readyCheck",
 		},
 		{
+			name:        "invalid HTTPCheck port 0",
+			binary:      testCLI,
+			readyCheck:  testastic.HTTPCheck(0, "/health"),
+			wantMessage: "HTTPCheck port must be between 1 and 65535",
+		},
+		{
+			name:        "invalid HTTPCheck port 70000",
+			binary:      testCLI,
+			readyCheck:  testastic.HTTPCheck(70000, "/health"),
+			wantMessage: "HTTPCheck port must be between 1 and 65535",
+		},
+		{
 			name:        "GOCOVERDIR in WithEnv",
 			binary:      testCLI,
 			readyCheck:  readyCheck,
@@ -1617,6 +1631,250 @@ func TestHTTPCheck_NormalizationAndInvalidPorts(t *testing.T) {
 	if testastic.HTTPCheck(70000, "/health").Check(t.Context()) {
 		t.Error("expected HTTPCheck on port 70000 to return false")
 	}
+}
+
+func httptestPort(t *testing.T, srv *httptest.Server) int {
+	t.Helper()
+
+	addr, ok := srv.Listener.Addr().(*net.TCPAddr)
+	if !ok {
+		t.Fatalf("unexpected listener address type %T", srv.Listener.Addr())
+	}
+
+	return addr.Port
+}
+
+func TestHTTPCheck(t *testing.T) {
+	t.Parallel()
+
+	t.Run("fails Binary.Start immediately for invalid ports", func(t *testing.T) {
+		t.Parallel()
+
+		for _, port := range []int{-1, 0, 65536, 70000} {
+			t.Run(fmt.Sprintf("port_%d", port), func(t *testing.T) {
+				t.Parallel()
+
+				// given: a binary with an out-of-range HTTPCheck port and a long readiness timeout
+				mt := newProcessMockT()
+				defer mt.cleanup()
+
+				missingBin := testastic.NewBinary(filepath.Join(t.TempDir(), "does-not-exist"))
+				started := time.Now()
+
+				// when: starting the binary with the invalid HTTPCheck port
+				runExpectingFatal(func() {
+					missingBin.Start(mt,
+						testastic.HTTPCheck(port, "/health"),
+						testastic.WithReadyTimeout(5*time.Second),
+					)
+				})
+
+				elapsed := time.Since(started)
+
+				// then: Start fails immediately and fatally during validation without launching or waiting
+				fatal, msg := mt.result()
+				if !fatal {
+					t.Errorf("port %d: expected HTTPCheck to fail Binary.Start fatally", port)
+				}
+
+				wantMsg := fmt.Sprintf("HTTPCheck port must be between 1 and 65535, got %d", port)
+				if !strings.Contains(msg, wantMsg) {
+					t.Errorf("port %d: got message %q, want substring %q", port, msg, wantMsg)
+				}
+
+				if elapsed >= 2*time.Second {
+					t.Errorf("port %d: expected immediate failure, took %v", port, elapsed)
+				}
+			})
+		}
+	})
+
+	t.Run("returns false directly for invalid ports without panicking", func(t *testing.T) {
+		t.Parallel()
+
+		// given: HTTPCheck values constructed with out-of-range ports
+		ports := []int{-1, 0, 65536, 70000}
+
+		// when: calling Check directly on each invalid checker
+		// then: each returns false without panicking
+		for _, port := range ports {
+			checker := testastic.HTTPCheck(port, "/health")
+
+			var ready bool
+
+			assertNoPanic(t, func() {
+				ready = checker.Check(t.Context())
+			})
+
+			if ready {
+				t.Errorf("port %d: expected direct Check to return false", port)
+			}
+		}
+	})
+
+	t.Run("rejects redirects without following them", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an HTTP server where /health redirects with 302 to /login returning 200
+		var (
+			healthHits atomic.Int32
+			loginHits  atomic.Int32
+		)
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/health":
+				healthHits.Add(1)
+				http.Redirect(w, r, "/login", http.StatusFound)
+			case "/login":
+				loginHits.Add(1)
+				w.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(w, "login page")
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer srv.Close()
+
+		port := httptestPort(t, srv)
+
+		// when: probing /health with HTTPCheck
+		ready := testastic.HTTPCheck(port, "/health").Check(t.Context())
+
+		// then: readiness fails and the redirect target is never requested
+		if ready {
+			t.Error("expected HTTPCheck to reject 302 redirect to 200 endpoint")
+		}
+
+		if got := healthHits.Load(); got != 1 {
+			t.Errorf("got %d /health hits, want 1", got)
+		}
+
+		if got := loginHits.Load(); got != 0 {
+			t.Errorf("got %d /login hits, want 0 (redirects must not be followed)", got)
+		}
+	})
+
+	t.Run("accepts direct 2xx responses and normalizes path", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an HTTP server returning direct 200 and 204 responses
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/health":
+				w.WriteHeader(http.StatusOK)
+			case "/ready":
+				w.WriteHeader(http.StatusNoContent)
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer srv.Close()
+
+		port := httptestPort(t, srv)
+
+		// when: probing direct 200, unnormalized path, and 204 endpoints
+		okWithSlash := testastic.HTTPCheck(port, "/health").Check(t.Context())
+		okWithoutSlash := testastic.HTTPCheck(port, "health").Check(t.Context())
+		okNoContent := testastic.HTTPCheck(port, "/ready").Check(t.Context())
+
+		// then: all direct 2xx probes succeed
+		if !okWithSlash {
+			t.Error("expected direct 200 /health check to succeed")
+		}
+
+		if !okWithoutSlash {
+			t.Error("expected direct 200 health check without leading slash to succeed")
+		}
+
+		if !okNoContent {
+			t.Error("expected direct 204 /ready check to succeed")
+		}
+	})
+
+	t.Run("honors readiness context deadline for slow probes", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an HTTP server that delays longer than the old 1s timeout before returning 200
+		const probeDelay = 1150 * time.Millisecond
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			timer := time.NewTimer(probeDelay)
+			defer timer.Stop()
+
+			select {
+			case <-timer.C:
+				w.WriteHeader(http.StatusOK)
+			case <-r.Context().Done():
+			}
+		}))
+		defer srv.Close()
+
+		port := httptestPort(t, srv)
+
+		// when: probing with a context whose deadline exceeds the server delay
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+
+		ready := testastic.HTTPCheck(port, "/health").Check(ctx)
+
+		// then: the probe succeeds instead of failing at 1s
+		if !ready {
+			t.Error("expected slow probe within readiness context deadline to succeed")
+		}
+	})
+
+	t.Run("aborts in-flight probe when readiness context is cancelled", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an HTTP server that signals entry and blocks until the request context is cancelled
+		entered := make(chan struct{})
+		release := make(chan struct{})
+
+		var once sync.Once
+
+		srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			once.Do(func() { close(entered) })
+
+			select {
+			case <-r.Context().Done():
+			case <-release:
+			}
+		}))
+		defer srv.Close()
+		defer close(release)
+
+		port := httptestPort(t, srv)
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		done := make(chan bool, 1)
+
+		// when: starting the probe and cancelling the readiness context once the request is in flight
+		go func() {
+			done <- testastic.HTTPCheck(port, "/health").Check(ctx)
+		}()
+
+		select {
+		case <-entered:
+		case <-time.After(2 * time.Second):
+			cancel()
+			t.Fatal("timed out waiting for HTTPCheck probe to reach server")
+		}
+
+		cancel()
+
+		// then: the in-flight probe returns false promptly upon context cancellation
+		select {
+		case ready := <-done:
+			if ready {
+				t.Error("expected probe with cancelled context to return false")
+			}
+		case <-time.After(time.Second):
+			t.Fatal("timed out waiting for HTTPCheck probe to abort after context cancellation")
+		}
+	})
 }
 
 func TestWaitForReady_ExitDuringBlockedCheck(t *testing.T) {
