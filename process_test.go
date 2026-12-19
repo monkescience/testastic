@@ -1,6 +1,7 @@
 package testastic_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -23,10 +24,8 @@ import (
 )
 
 // processMockT implements testing.TB for process tests.
-// Unlike mockT, it calls runtime.Goexit in Fatalf because Binary.Start
-// performs real work (starting processes) after validation calls
-// to tb.Fatalf. Without Goexit, execution would continue past the fatal
-// into exec, overwriting the error message.
+// Unlike mockT, it calls runtime.Goexit in Fatalf to mirror testing.T.Fatalf
+// behavior in process lifecycle tests.
 type processMockT struct {
 	testing.TB
 	mu       sync.Mutex
@@ -1256,6 +1255,121 @@ func TestBinaryStart_validation(t *testing.T) {
 	})
 }
 
+func TestBinaryStart_validationNonExitingTB(t *testing.T) {
+	t.Parallel()
+
+	readyCheck := testastic.ReadyCheckFunc(func(context.Context) bool { return true })
+	blocker := filepath.Join(t.TempDir(), "blocker")
+	writeTestFile(t, blocker, "file")
+
+	blockedCoverDir := filepath.Join(blocker, "child")
+
+	tests := []struct {
+		name        string
+		binary      *testastic.Binary
+		readyCheck  testastic.ReadyChecker
+		opts        []testastic.ProcessOption
+		wantMessage string
+	}{
+		{
+			name:        "empty binary path",
+			binary:      testastic.NewBinary(""),
+			readyCheck:  readyCheck,
+			wantMessage: "binary path is empty",
+		},
+		{
+			name:        "nil ready check with additional invalid options",
+			binary:      testCLI,
+			readyCheck:  nil,
+			opts:        []testastic.ProcessOption{testastic.WithPort(0), testastic.WithReadyTimeout(-time.Second)},
+			wantMessage: "requires readyCheck",
+		},
+		{
+			name:        "GOCOVERDIR in WithEnv",
+			binary:      testCLI,
+			readyCheck:  readyCheck,
+			opts:        []testastic.ProcessOption{testastic.WithEnv("GOCOVERDIR=/tmp/cover")},
+			wantMessage: "must not include GOCOVERDIR",
+		},
+		{
+			name:        "invalid port",
+			binary:      testCLI,
+			readyCheck:  readyCheck,
+			opts:        []testastic.ProcessOption{testastic.WithPort(0)},
+			wantMessage: "WithPort must be between 1 and 65535",
+		},
+		{
+			name:        "negative ready timeout",
+			binary:      testCLI,
+			readyCheck:  readyCheck,
+			opts:        []testastic.ProcessOption{testastic.WithReadyTimeout(-time.Second)},
+			wantMessage: "WithReadyTimeout must not be negative",
+		},
+		{
+			name:        "negative ready interval",
+			binary:      testCLI,
+			readyCheck:  readyCheck,
+			opts:        []testastic.ProcessOption{testastic.WithReadyInterval(-time.Second)},
+			wantMessage: "WithReadyInterval must not be negative",
+		},
+		{
+			name:        "negative shutdown timeout",
+			binary:      testCLI,
+			readyCheck:  readyCheck,
+			opts:        []testastic.ProcessOption{testastic.WithShutdownTimeout(-time.Second)},
+			wantMessage: "WithShutdownTimeout must not be negative",
+		},
+		{
+			name:        "blocked cover dir",
+			binary:      testCLI,
+			readyCheck:  readyCheck,
+			opts:        []testastic.ProcessOption{testastic.WithCoverDir(blockedCoverDir)},
+			wantMessage: "failed to create coverage directory",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// given: a non-exiting testing.TB double and an invalid Binary.Start configuration
+			mt := newBuildValidationMockT(t)
+
+			var proc *testastic.Process
+
+			// when: calling Binary.Start with the invalid configuration
+			assertNoPanic(t, func() {
+				proc = tc.binary.Start(mt, tc.readyCheck, tc.opts...)
+			})
+
+			// then: Start records one fatal failure, returns nil, and does not create a temp dir or register cleanup
+			if !mt.fatal {
+				t.Error("expected Binary.Start to fail fatally")
+			}
+
+			if mt.fatalCalls != 1 {
+				t.Errorf("got %d Fatalf calls, want 1", mt.fatalCalls)
+			}
+
+			if proc != nil {
+				t.Errorf("expected nil Process, got %v", proc)
+			}
+
+			if mt.tempDirCalls != 0 {
+				t.Errorf("got %d TempDir calls, want 0", mt.tempDirCalls)
+			}
+
+			if mt.cleanupCalls != 0 {
+				t.Errorf("got %d Cleanup calls, want 0", mt.cleanupCalls)
+			}
+
+			if !strings.Contains(mt.message, tc.wantMessage) {
+				t.Errorf("unexpected error message: %s", mt.message)
+			}
+		})
+	}
+}
+
 func TestBuildBinary_ErrorWithoutStderr(t *testing.T) {
 	t.Parallel()
 
@@ -1288,18 +1402,197 @@ func TestBuildBinary_ErrorWithoutStderr(t *testing.T) {
 func TestBinary_NilReceiver(t *testing.T) {
 	t.Parallel()
 
-	// given: a nil *testastic.Binary pointer
-	var nilBin *testastic.Binary
+	t.Run("Path and Cleanup are safe no-ops", func(t *testing.T) {
+		t.Parallel()
 
-	// when: calling Path and Cleanup on the nil receiver
-	// then: neither panics and Path returns empty string
-	assertNoPanic(t, func() {
-		if got := nilBin.Path(); got != "" {
-			t.Errorf("got nilBin.Path()=%q, want empty", got)
+		// given: a nil *testastic.Binary pointer
+		var nilBin *testastic.Binary
+
+		// when: calling Path and Cleanup on the nil receiver
+		// then: neither panics and Path returns empty string
+		assertNoPanic(t, func() {
+			if got := nilBin.Path(); got != "" {
+				t.Errorf("got nilBin.Path()=%q, want empty", got)
+			}
+
+			nilBin.Cleanup()
+		})
+	})
+
+	t.Run("Start fails fatally and returns nil on non-exiting testing.TB", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a nil *testastic.Binary pointer and a non-exiting testing.TB double
+		var nilBin *testastic.Binary
+
+		mt := &mockT{}
+		readyCheck := testastic.ReadyCheckFunc(func(context.Context) bool { return true })
+
+		var proc *testastic.Process
+
+		// when: calling Start on the nil receiver
+		assertNoPanic(t, func() {
+			proc = nilBin.Start(mt, readyCheck)
+		})
+
+		// then: Start records a fatal failure, returns nil, and does not panic
+		if !mt.fatal {
+			t.Error("expected nil Binary.Start to fail fatally")
 		}
 
-		nilBin.Cleanup()
+		if proc != nil {
+			t.Errorf("expected nil Process, got %v", proc)
+		}
+
+		if !strings.Contains(mt.message, "binary path is empty") {
+			t.Errorf("unexpected error message: %s", mt.message)
+		}
 	})
+
+	t.Run("RunWithOptions fails fatally and returns nil on non-exiting testing.TB", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a nil *testastic.Binary pointer and a non-exiting testing.TB double
+		var nilBin *testastic.Binary
+
+		mt := &mockT{}
+
+		var result *testastic.RunResult
+
+		// when: calling RunWithOptions on the nil receiver
+		assertNoPanic(t, func() {
+			result = nilBin.RunWithOptions(mt, nil)
+		})
+
+		// then: RunWithOptions records a fatal failure, returns nil, and does not panic
+		if !mt.fatal {
+			t.Error("expected nil Binary.RunWithOptions to fail fatally")
+		}
+
+		if result != nil {
+			t.Errorf("expected nil RunResult, got %v", result)
+		}
+
+		if !strings.Contains(mt.message, "binary path is empty") {
+			t.Errorf("unexpected error message: %s", mt.message)
+		}
+	})
+
+	t.Run("Run fails fatally and returns nil on non-exiting testing.TB", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a nil *testastic.Binary pointer and a non-exiting testing.TB double
+		var nilBin *testastic.Binary
+
+		mt := &mockT{}
+
+		var result *testastic.RunResult
+
+		// when: calling Run on the nil receiver
+		assertNoPanic(t, func() {
+			result = nilBin.Run(mt, "stdout", "ignored")
+		})
+
+		// then: Run records a fatal failure, returns nil, and does not panic
+		if !mt.fatal {
+			t.Error("expected nil Binary.Run to fail fatally")
+		}
+
+		if result != nil {
+			t.Errorf("expected nil RunResult, got %v", result)
+		}
+
+		if !strings.Contains(mt.message, "binary path is empty") {
+			t.Errorf("unexpected error message: %s", mt.message)
+		}
+	})
+}
+
+func TestProcess_NilReceiver(t *testing.T) {
+	t.Parallel()
+
+	// given: a nil *testastic.Process pointer
+	var (
+		nilProc  *testastic.Process
+		gotURL   string
+		gotCover string
+	)
+
+	// when: calling URL, CoverDir, and Stop on the nil receiver
+	assertNoPanic(t, func() {
+		gotURL = nilProc.URL()
+		gotCover = nilProc.CoverDir()
+		nilProc.Stop()
+	})
+
+	// then: none panic and URL and CoverDir return empty strings
+	if gotURL != "" {
+		t.Errorf("got nilProc.URL()=%q, want empty", gotURL)
+	}
+
+	if gotCover != "" {
+		t.Errorf("got nilProc.CoverDir()=%q, want empty", gotCover)
+	}
+}
+
+func TestCollectSubprocessCoverage_NilM(t *testing.T) {
+	t.Parallel()
+
+	const helperEnv = "TESTASTIC_TEST_COLLECT_NIL_M"
+
+	if os.Getenv(helperEnv) == "1" {
+		code := testastic.CollectSubprocessCoverage(nil, filepath.Join(t.TempDir(), "coverage.out"))
+		if code != 1 {
+			t.Errorf("got exit code %d, want 1", code)
+		}
+
+		return
+	}
+
+	// given: an output path and a subprocess invocation to capture stderr
+	outputPath := filepath.Join(t.TempDir(), "coverage.out")
+
+	var code int
+
+	// when: calling CollectSubprocessCoverage with a nil *testing.M
+	assertNoPanic(t, func() {
+		code = testastic.CollectSubprocessCoverage(nil, outputPath)
+	})
+
+	var stderr bytes.Buffer
+
+	cmd := exec.CommandContext(
+		t.Context(),
+		os.Args[0],
+		"-test.run=^TestCollectSubprocessCoverage_NilM$",
+	)
+	cmd.Stderr = &stderr
+
+	cmd.Env = append(
+		os.Environ(),
+		helperEnv+"=1",
+		testCLIPathEnv+"="+testCLI.Path(),
+	)
+
+	err := cmd.Run()
+
+	// then: it returns 1 without panicking, creates no output file, and writes an error to stderr
+	if code != 1 {
+		t.Errorf("got exit code %d, want 1", code)
+	}
+
+	_, statErr := os.Stat(outputPath)
+	if !os.IsNotExist(statErr) {
+		t.Errorf("expected output file not to exist, stat err=%v", statErr)
+	}
+
+	if err != nil {
+		t.Fatalf("subprocess failed: %v\nstderr: %s", err, stderr.String())
+	}
+
+	if !strings.Contains(stderr.String(), "CollectSubprocessCoverage requires a non-nil *testing.M") {
+		t.Errorf("unexpected stderr: %q", stderr.String())
+	}
 }
 
 func TestHTTPCheck_NormalizationAndInvalidPorts(t *testing.T) {

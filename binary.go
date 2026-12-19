@@ -168,6 +168,8 @@ func (b *Binary) Start(
 
 	if b == nil || b.path == "" {
 		tb.Fatalf("testastic: binary path is empty")
+
+		return nil
 	}
 
 	cfg := newProcessConfig(opts)
@@ -196,10 +198,14 @@ func (b *Binary) RunWithOptions(tb testing.TB, args []string, opts ...RunOption)
 
 	if b == nil || b.path == "" {
 		tb.Fatalf("testastic: binary path is empty")
+
+		return nil
 	}
 
 	cfg := newRunConfig(b, opts)
-	validateRunConfig(tb, cfg)
+	if !validateRunConfig(tb, cfg) {
+		return nil
+	}
 
 	baseCtx := testingContext(tb)
 
@@ -208,7 +214,11 @@ func (b *Binary) RunWithOptions(tb testing.TB, args []string, opts ...RunOption)
 
 	stdout := &capturedOutput{}
 	stderr := &capturedOutput{}
+
 	coverDir := setupCoverDir(tb, cfg.coverDir)
+	if coverDir == "" {
+		return nil
+	}
 
 	cmd := newRunCommand(ctx, b.path, args, cfg, stdout, stderr, coverDir)
 
@@ -401,18 +411,24 @@ func isValueTakingBuildFlag(name string) bool {
 	}
 }
 
-func validateRunConfig(tb testing.TB, cfg *runConfig) {
+func validateRunConfig(tb testing.TB, cfg *runConfig) bool {
 	tb.Helper()
 
 	for _, e := range cfg.env {
 		if strings.HasPrefix(e, "GOCOVERDIR=") {
 			tb.Fatalf("testastic: WithEnv must not include GOCOVERDIR, use WithCoverDir instead")
+
+			return false
 		}
 	}
 
 	if cfg.timeout < 0 {
 		tb.Fatalf("testastic: WithRunTimeout must not be negative")
+
+		return false
 	}
+
+	return true
 }
 
 // testingContext extracts the test context from tb, falling back to

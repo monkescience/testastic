@@ -316,10 +316,18 @@ func newBuildConfig(opts []BuildOption) *buildConfig {
 
 func startProcess(ctx context.Context, tb testing.TB, cfg *processConfig) *Process {
 	tb.Helper()
-	validateProcessConfig(tb, cfg)
+
+	if !validateProcessConfig(tb, cfg) {
+		return nil
+	}
+
 	applyProcessDefaults(cfg)
 
 	coverDir := setupCoverDir(tb, cfg.coverDir)
+	if coverDir == "" {
+		return nil
+	}
+
 	ctx, cancel := context.WithCancel(ctx)
 	proc := &Process{
 		tb:       tb,
@@ -366,16 +374,25 @@ func startProcess(ctx context.Context, tb testing.TB, cfg *processConfig) *Proce
 }
 
 // URL returns the base URL of the running process (e.g., "http://localhost:8080").
-// Returns an empty string when [WithPort] is not set.
+// Returns an empty string when [WithPort] is not set or the receiver is nil.
 func (p *Process) URL() string {
+	if p == nil {
+		return ""
+	}
+
 	return p.baseURL
 }
 
-// CoverDir returns the path to the directory containing raw coverage data files.
+// CoverDir returns the path to the directory containing raw coverage data files,
+// or an empty string when the receiver is nil.
 // Use `go tool covdata` to process the files:
 //
 //	go tool covdata textfmt -i=<coverdir> -o=coverage.out
 func (p *Process) CoverDir() string {
+	if p == nil {
+		return ""
+	}
+
 	return p.coverDir
 }
 
@@ -385,9 +402,14 @@ func (p *Process) CoverDir() string {
 // because Go cannot deliver a graceful interrupt, so coverage data may not be
 // flushed.
 //
-// Stop is idempotent, so calling it multiple times is safe.
-// It is called automatically by the t.Cleanup handler registered by [Binary.Start].
+// Stop is idempotent and a no-op for nil receivers, so calling it multiple
+// times is safe. It is called automatically by the t.Cleanup handler
+// registered by [Binary.Start].
 func (p *Process) Stop() {
+	if p == nil {
+		return
+	}
+
 	p.mu.Lock()
 
 	if p.stopped {
@@ -434,38 +456,48 @@ func (p *Process) markOutputLogged() {
 	p.mu.Unlock()
 }
 
-func validateProcessConfig(tb testing.TB, cfg *processConfig) {
+func validateProcessConfig(tb testing.TB, cfg *processConfig) bool {
 	tb.Helper()
-
-	if cfg.binaryPath == "" {
-		tb.Fatalf("testastic: Binary.Start requires a non-empty binary path")
-	}
 
 	if cfg.readyCheck == nil {
 		tb.Fatalf("testastic: Binary.Start requires readyCheck")
+
+		return false
 	}
 
 	for _, e := range cfg.env {
 		if strings.HasPrefix(e, "GOCOVERDIR=") {
 			tb.Fatalf("testastic: WithEnv must not include GOCOVERDIR; use WithCoverDir instead")
+
+			return false
 		}
 	}
 
 	if cfg.portSet && (cfg.port <= 0 || cfg.port > maxTCPPort) {
 		tb.Fatalf("testastic: WithPort must be between 1 and %d, got %d", maxTCPPort, cfg.port)
+
+		return false
 	}
 
 	if cfg.readyTimeout < 0 {
 		tb.Fatalf("testastic: WithReadyTimeout must not be negative")
+
+		return false
 	}
 
 	if cfg.readyInterval < 0 {
 		tb.Fatalf("testastic: WithReadyInterval must not be negative")
+
+		return false
 	}
 
 	if cfg.shutdownTimeout < 0 {
 		tb.Fatalf("testastic: WithShutdownTimeout must not be negative")
+
+		return false
 	}
+
+	return true
 }
 
 func applyProcessDefaults(cfg *processConfig) {

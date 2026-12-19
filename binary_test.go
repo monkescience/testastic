@@ -152,6 +152,37 @@ func TestBuildBinary(t *testing.T) {
 func TestBuildBinary_validation(t *testing.T) {
 	t.Parallel()
 
+	t.Run("rejects empty import path without invoking go build", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a non-exiting test double and an empty import path
+		mt := newBuildValidationMockT(t)
+
+		// when: calling BuildBinary with an empty import path
+		binary := testastic.BuildBinary(mt, "")
+
+		// then: BuildBinary fails fatally once, returns nil, and does not create a temp dir or invoke go build
+		if !mt.fatal {
+			t.Error("expected BuildBinary to fail fatally")
+		}
+
+		if mt.fatalCalls != 1 {
+			t.Errorf("got %d Fatalf calls, want 1", mt.fatalCalls)
+		}
+
+		if binary != nil {
+			t.Errorf("expected nil binary, got %v", binary)
+		}
+
+		if mt.tempDirCalls != 0 {
+			t.Errorf("got %d TempDir calls, want 0", mt.tempDirCalls)
+		}
+
+		if !strings.Contains(mt.message, "requires importPath") {
+			t.Errorf("unexpected error message: %s", mt.message)
+		}
+	})
+
 	t.Run("rejects leading-dash import path without invoking go build", func(t *testing.T) {
 		t.Parallel()
 
@@ -387,8 +418,10 @@ type buildValidationMockT struct {
 	testing.TB
 	t            *testing.T
 	fatal        bool
+	fatalCalls   int
 	message      string
 	tempDirCalls int
+	cleanupCalls int
 }
 
 func newBuildValidationMockT(t *testing.T) *buildValidationMockT {
@@ -403,6 +436,7 @@ func (m *buildValidationMockT) Context() context.Context { return m.t.Context() 
 
 func (m *buildValidationMockT) Fatalf(format string, args ...any) {
 	m.fatal = true
+	m.fatalCalls++
 	m.message = fmt.Sprintf(format, args...)
 }
 
@@ -410,6 +444,90 @@ func (m *buildValidationMockT) TempDir() string {
 	m.tempDirCalls++
 
 	return m.t.TempDir()
+}
+
+func (m *buildValidationMockT) Cleanup(func()) {
+	m.cleanupCalls++
+}
+
+func TestBinaryRunWithOptions_validation(t *testing.T) {
+	t.Parallel()
+
+	blocker := filepath.Join(t.TempDir(), "blocker")
+	writeTestFile(t, blocker, "file")
+
+	blockedCoverDir := filepath.Join(blocker, "child")
+
+	tests := []struct {
+		name        string
+		binary      *testastic.Binary
+		opts        []testastic.RunOption
+		wantMessage string
+	}{
+		{
+			name:        "empty binary path",
+			binary:      testastic.NewBinary(""),
+			wantMessage: "binary path is empty",
+		},
+		{
+			name:   "GOCOVERDIR in WithEnv with negative timeout",
+			binary: testCLI,
+			opts: []testastic.RunOption{
+				testastic.WithEnv("GOCOVERDIR=/tmp/cover"),
+				testastic.WithRunTimeout(-time.Second),
+			},
+			wantMessage: "must not include GOCOVERDIR",
+		},
+		{
+			name:        "negative run timeout",
+			binary:      testCLI,
+			opts:        []testastic.RunOption{testastic.WithRunTimeout(-time.Second)},
+			wantMessage: "WithRunTimeout must not be negative",
+		},
+		{
+			name:        "blocked cover dir",
+			binary:      testCLI,
+			opts:        []testastic.RunOption{testastic.WithCoverDir(blockedCoverDir)},
+			wantMessage: "failed to create coverage directory",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// given: a non-exiting testing.TB double and an invalid Binary.RunWithOptions configuration
+			mt := newBuildValidationMockT(t)
+
+			var result *testastic.RunResult
+
+			// when: calling Binary.RunWithOptions with the invalid configuration
+			assertNoPanic(t, func() {
+				result = tc.binary.RunWithOptions(mt, []string{"stdout", "should-not-run"}, tc.opts...)
+			})
+
+			// then: RunWithOptions records one fatal failure, returns nil, and does not run the binary
+			if !mt.fatal {
+				t.Error("expected Binary.RunWithOptions to fail fatally")
+			}
+
+			if mt.fatalCalls != 1 {
+				t.Errorf("got %d Fatalf calls, want 1", mt.fatalCalls)
+			}
+
+			if result != nil {
+				t.Errorf("expected nil RunResult, got %v", result)
+			}
+
+			if mt.tempDirCalls != 0 {
+				t.Errorf("got %d TempDir calls, want 0", mt.tempDirCalls)
+			}
+
+			if !strings.Contains(mt.message, tc.wantMessage) {
+				t.Errorf("unexpected error message: %s", mt.message)
+			}
+		})
+	}
 }
 
 func TestBinaryRun(t *testing.T) {

@@ -62,6 +62,12 @@ var errCovdataFailed = errors.New("go tool covdata textfmt failed")
 // directories and cleaned up automatically. Processes that use [WithCoverDir]
 // are not affected. Their coverage data goes to the specified directory.
 func CollectSubprocessCoverage(m *testing.M, outputPath string) int {
+	if m == nil {
+		fmt.Fprintf(os.Stderr, "testastic: CollectSubprocessCoverage requires a non-nil *testing.M\n")
+
+		return 1
+	}
+
 	return collectSubprocessCoverage(m.Run, outputPath)
 }
 
