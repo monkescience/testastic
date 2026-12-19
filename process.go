@@ -261,7 +261,8 @@ func WithCoverDir(dir string) CoverDirOption {
 
 // WithBuildArgs appends additional arguments passed to `go build`
 // (e.g., "-ldflags", "-tags"). Repeated calls append arguments in order.
-// The flags -cover and -o are always added automatically.
+// The flags -cover and -o are managed automatically and must not be overridden
+// here.
 func WithBuildArgs(args ...string) BuildOption {
 	return buildArgsOption{args: args}
 }

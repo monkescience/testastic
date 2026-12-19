@@ -55,3 +55,227 @@ func TestNewRunCommand_WaitDelay(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateBuildConfigError(t *testing.T) {
+	t.Parallel()
+
+	t.Run("accepts valid import path and build args", func(t *testing.T) {
+		t.Parallel()
+
+		tests := []struct {
+			name string
+			args []string
+		}{
+			{
+				name: "no build args",
+			},
+			{
+				name: "common build and coverage flags",
+				args: []string{
+					"-tags", "integration",
+					"-ldflags", "-X main.foo=bar",
+					"-coverpkg=./...",
+					"-covermode=atomic",
+					"-race",
+					"-trimpath",
+				},
+			},
+			{
+				name: "explicit true cover flags",
+				args: []string{"-cover", "--cover", "-cover=true", "--cover=true", "-cover=1", "-cover=t", "-cover=TRUE"},
+			},
+			{
+				name: "separate covermode and coverpkg flags",
+				args: []string{"-covermode", "atomic", "-coverpkg", "./..."},
+			},
+			{
+				name: "value after value-taking flag looks like -o",
+				args: []string{"-ldflags", "-o"},
+			},
+			{
+				name: "value after double-dash value-taking flag looks like -o",
+				args: []string{"--ldflags", "-o"},
+			},
+			{
+				name: "value after value-taking flag looks like -cover=false",
+				args: []string{"-ldflags", "-cover=false"},
+			},
+			{
+				name: "inline value-taking flag contains -o",
+				args: []string{"-ldflags=-o"},
+			},
+			{
+				name: "dangling value-taking flag at end",
+				args: []string{"-tags"},
+			},
+			{
+				name: "flags after double-dash terminator are ignored",
+				args: []string{"--", "-o", "/tmp/out", "-cover=false"},
+			},
+			{
+				name: "triple-dash token is not treated as managed flag",
+				args: []string{"---o"},
+			},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				// given: a build config with a valid import path and allowed build args
+				cfg := &buildConfig{
+					importPath: "./testdata/testcli",
+					buildArgs:  tc.args,
+				}
+
+				// when: validating the build configuration
+				err := validateBuildConfigError(cfg)
+
+				// then: validation succeeds without error
+				NoError(t, err)
+			})
+		}
+	})
+
+	t.Run("rejects empty and leading-dash import paths", func(t *testing.T) {
+		t.Parallel()
+
+		tests := []struct {
+			name       string
+			importPath string
+			wantErr    error
+		}{
+			{
+				name:       "empty import path",
+				importPath: "",
+				wantErr:    errBuildBinaryRequiresImportPath,
+			},
+			{
+				name:       "single dash import path",
+				importPath: "-",
+				wantErr:    errBuildBinaryFlagImportPath,
+			},
+			{
+				name:       "short flag import path",
+				importPath: "-o",
+				wantErr:    errBuildBinaryFlagImportPath,
+			},
+			{
+				name:       "long flag import path",
+				importPath: "--cover=false",
+				wantErr:    errBuildBinaryFlagImportPath,
+			},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				// given: a build config with an invalid import path
+				cfg := &buildConfig{importPath: tc.importPath}
+
+				// when: validating the build configuration
+				err := validateBuildConfigError(cfg)
+
+				// then: validation fails with the expected sentinel error
+				ErrorIs(t, err, tc.wantErr)
+			})
+		}
+	})
+
+	t.Run("rejects conflicting build args", func(t *testing.T) {
+		t.Parallel()
+
+		tests := []struct {
+			name string
+			args []string
+		}{
+			{
+				name: "separate -o",
+				args: []string{"-o", "/tmp/out"},
+			},
+			{
+				name: "separate --o",
+				args: []string{"--o", "/tmp/out"},
+			},
+			{
+				name: "inline -o=",
+				args: []string{"-o=/tmp/out"},
+			},
+			{
+				name: "inline --o=",
+				args: []string{"--o=/tmp/out"},
+			},
+			{
+				name: "empty inline -o=",
+				args: []string{"-o="},
+			},
+			{
+				name: "single-dash -cover=false",
+				args: []string{"-cover=false"},
+			},
+			{
+				name: "double-dash --cover=false",
+				args: []string{"--cover=false"},
+			},
+			{
+				name: "numeric false -cover=0",
+				args: []string{"-cover=0"},
+			},
+			{
+				name: "short false -cover=f",
+				args: []string{"-cover=f"},
+			},
+			{
+				name: "uppercase false -cover=FALSE",
+				args: []string{"-cover=FALSE"},
+			},
+			{
+				name: "unparseable -cover=invalid",
+				args: []string{"-cover=invalid"},
+			},
+			{
+				name: "empty value -cover=",
+				args: []string{"-cover="},
+			},
+			{
+				name: "disallowed flag after boolean -cover",
+				args: []string{"-cover", "-o", "/tmp/out"},
+			},
+			{
+				name: "disallowed flag after inline value-taking flag",
+				args: []string{"-tags=integration", "-o", "/tmp/out"},
+			},
+			{
+				name: "disallowed flag after separate value-taking flag",
+				args: []string{"-tags", "integration", "-cover=false"},
+			},
+			{
+				name: "disallowed flag after ldflags value starting with dash",
+				args: []string{"-ldflags", "-X main.foo=bar", "--o=/tmp/out"},
+			},
+			{
+				name: "double-dash consumed as flag value does not terminate parsing",
+				args: []string{"-tags", "--", "-o", "/tmp/out"},
+			},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				// given: a build config with disallowed build args
+				cfg := &buildConfig{
+					importPath: "./testdata/testcli",
+					buildArgs:  tc.args,
+				}
+
+				// when: validating the build configuration
+				err := validateBuildConfigError(cfg)
+
+				// then: validation fails with the conflicting build arg sentinel error
+				ErrorIs(t, err, errBuildBinaryConflictingArg)
+			})
+		}
+	})
+}

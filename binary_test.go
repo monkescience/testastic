@@ -1,11 +1,13 @@
 package testastic_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -96,6 +98,219 @@ func TestBuildBinary(t *testing.T) {
 		testastic.RequireNoError(t, err)
 		testastic.True(t, os.SameFile(runDirInfo, runActualInfo))
 	})
+}
+
+func TestBuildBinary_validation(t *testing.T) {
+	t.Parallel()
+
+	t.Run("rejects leading-dash import path without invoking go build", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a non-exiting test double and a flag-like import path
+		mt := newBuildValidationMockT(t)
+
+		// when: calling BuildBinary with an import path starting with '-'
+		binary := testastic.BuildBinary(mt, "-o")
+
+		// then: BuildBinary fails fatally, returns nil, and does not create a temp dir or invoke go build
+		testastic.True(t, mt.fatal)
+		testastic.Nil(t, binary)
+		testastic.Equal(t, 0, mt.tempDirCalls)
+		testastic.Contains(t, mt.message, "importPath must not start with '-'")
+	})
+
+	t.Run("rejects conflicting build args without invoking go build", func(t *testing.T) {
+		t.Parallel()
+
+		tests := []struct {
+			name string
+			args func(outPath string) []string
+		}{
+			{
+				name: "separate -o flag",
+				args: func(outPath string) []string { return []string{"-o", outPath} },
+			},
+			{
+				name: "inline -o flag",
+				args: func(outPath string) []string { return []string{"-o=" + outPath} },
+			},
+			{
+				name: "double-dash -o flag",
+				args: func(outPath string) []string { return []string{"--o", outPath} },
+			},
+			{
+				name: "double-dash inline -o flag",
+				args: func(outPath string) []string { return []string{"--o=" + outPath} },
+			},
+			{
+				name: "single-dash -cover=false",
+				args: func(string) []string { return []string{"-cover=false"} },
+			},
+			{
+				name: "double-dash --cover=false",
+				args: func(string) []string { return []string{"--cover=false"} },
+			},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				// given: a non-exiting test double, isolated output path, and disallowed build args
+				mt := newBuildValidationMockT(t)
+				outPath := filepath.Join(t.TempDir(), "hijacked-binary")
+
+				// when: calling BuildBinary with conflicting WithBuildArgs
+				binary := testastic.BuildBinary(mt, "./testdata/testcli", testastic.WithBuildArgs(tc.args(outPath)...))
+
+				// then: BuildBinary fails fatally, returns nil, and never invokes go build
+				testastic.True(t, mt.fatal)
+				testastic.Nil(t, binary)
+				testastic.Equal(t, 0, mt.tempDirCalls)
+				testastic.Contains(t, mt.message, "must not override managed -o or -cover flags")
+
+				_, statErr := os.Stat(outPath)
+				testastic.True(t, os.IsNotExist(statErr))
+			})
+		}
+	})
+
+	t.Run("allows legitimate build flags", func(t *testing.T) {
+		t.Parallel()
+
+		// given: valid go build flags including covermode, coverpkg, and ldflags value starting with '-'
+
+		// when: building the test CLI binary with legitimate build args
+		binary := testastic.BuildBinary(t, "./testdata/testcli",
+			testastic.WithBuildArgs("-tags", "integration"),
+			testastic.WithBuildArgs("-ldflags", "-X main.ignored=ok"),
+			testastic.WithBuildArgs("-coverpkg=./...", "-covermode=atomic", "-trimpath"),
+		)
+
+		// then: the binary builds and runs successfully
+		result := binary.Run(t, "stdout", "valid-flags")
+		testastic.Equal(t, 0, result.ExitCode)
+		testastic.Equal(t, "valid-flags", result.Stdout)
+	})
+}
+
+func TestBuildBinaryMain_validation(t *testing.T) {
+	t.Parallel()
+
+	harnessBin := filepath.Join(t.TempDir(), "binaryharness.test")
+	if runtime.GOOS == "windows" {
+		harnessBin += ".exe"
+	}
+
+	compileCmd := exec.CommandContext(t.Context(), "go", "test", "-c", "-o", harnessBin, "./testdata/binaryharness")
+
+	compileOutput, err := compileCmd.CombinedOutput()
+	testastic.RequireNoError(t, err, testastic.WithMessagef("compile binaryharness failed: %s", compileOutput))
+
+	tests := []struct {
+		name        string
+		importPath  string
+		buildArgs   []string
+		wantMessage string
+	}{
+		{
+			name:        "leading-dash import path",
+			importPath:  "-o",
+			wantMessage: "importPath must not start with '-'",
+		},
+		{
+			name:        "separate -o build arg",
+			importPath:  "../testcli",
+			buildArgs:   []string{"-o", "/tmp/hijacked-binary"},
+			wantMessage: "must not override managed -o or -cover flags",
+		},
+		{
+			name:        "inline -o build arg",
+			importPath:  "../testcli",
+			buildArgs:   []string{"-o=/tmp/hijacked-binary"},
+			wantMessage: "must not override managed -o or -cover flags",
+		},
+		{
+			name:        "single-dash -cover=false",
+			importPath:  "../testcli",
+			buildArgs:   []string{"-cover=false"},
+			wantMessage: "must not override managed -o or -cover flags",
+		},
+		{
+			name:        "double-dash --cover=false",
+			importPath:  "../testcli",
+			buildArgs:   []string{"--cover=false"},
+			wantMessage: "must not override managed -o or -cover flags",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// given: an isolated temp directory and PATH-less environment invoking BuildBinaryMain
+			isolatedTmp := t.TempDir()
+
+			var stdout, stderr bytes.Buffer
+
+			cmd := exec.CommandContext(t.Context(), harnessBin, "-test.run=^$")
+			cmd.Stdout = &stdout
+			cmd.Stderr = &stderr
+
+			cmd.Env = append(os.Environ(),
+				"PATH=",
+				"TMPDIR="+isolatedTmp,
+				"TMP="+isolatedTmp,
+				"TEMP="+isolatedTmp,
+				"TESTASTIC_HARNESS_BUILD_IMPORT_PATH="+tc.importPath,
+				"TESTASTIC_HARNESS_BUILD_ARGS="+strings.Join(tc.buildArgs, "\n"),
+			)
+
+			// when: running the compiled test harness whose TestMain calls BuildBinaryMain
+			runErr := cmd.Run()
+
+			// then: it exits with status code 1, writes the validation error to stderr, and creates no temp build dir
+			var exitErr *exec.ExitError
+			testastic.RequireErrorAs(t, runErr, &exitErr)
+			testastic.Equal(t, 1, exitErr.ExitCode())
+			testastic.Equal(t, "", stdout.String())
+			testastic.Contains(t, stderr.String(), "testastic:")
+			testastic.Contains(t, stderr.String(), tc.wantMessage)
+
+			entries, readErr := os.ReadDir(isolatedTmp)
+			testastic.RequireNoError(t, readErr)
+			testastic.Equal(t, 0, len(entries))
+		})
+	}
+}
+
+type buildValidationMockT struct {
+	testing.TB
+	t            *testing.T
+	fatal        bool
+	message      string
+	tempDirCalls int
+}
+
+func newBuildValidationMockT(t *testing.T) *buildValidationMockT {
+	t.Helper()
+
+	return &buildValidationMockT{t: t}
+}
+
+func (m *buildValidationMockT) Helper() {}
+
+func (m *buildValidationMockT) Context() context.Context { return m.t.Context() }
+
+func (m *buildValidationMockT) Fatalf(format string, args ...any) {
+	m.fatal = true
+	m.message = fmt.Sprintf(format, args...)
+}
+
+func (m *buildValidationMockT) TempDir() string {
+	m.tempDirCalls++
+
+	return m.t.TempDir()
 }
 
 func TestBinaryRun(t *testing.T) {

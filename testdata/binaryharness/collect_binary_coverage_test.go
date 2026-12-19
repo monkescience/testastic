@@ -3,6 +3,7 @@ package binaryharness_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/monkescience/testastic"
@@ -11,6 +12,17 @@ import (
 var harnessBinary *testastic.Binary
 
 func TestMain(m *testing.M) {
+	if importPath, ok := os.LookupEnv("TESTASTIC_HARNESS_BUILD_IMPORT_PATH"); ok {
+		var buildOpts []testastic.BuildOption
+
+		if rawArgs := os.Getenv("TESTASTIC_HARNESS_BUILD_ARGS"); rawArgs != "" {
+			buildOpts = append(buildOpts, testastic.WithBuildArgs(strings.Split(rawArgs, "\n")...))
+		}
+
+		testastic.BuildBinaryMain(m, importPath, buildOpts...)
+		os.Exit(0)
+	}
+
 	harnessBinary = testastic.BuildBinaryMain(m, "../testcli")
 
 	outputPath := os.Getenv("TESTASTIC_PROCESS_COVERAGE_OUT")

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -19,7 +20,11 @@ const (
 	maxRunWaitDelay   = 5 * time.Second
 )
 
-var errBuildBinaryRequiresImportPath = errors.New("BuildBinary requires importPath")
+var (
+	errBuildBinaryRequiresImportPath = errors.New("BuildBinary requires importPath")
+	errBuildBinaryFlagImportPath     = errors.New("importPath must not start with '-'")
+	errBuildBinaryConflictingArg     = errors.New("build arg must not override managed -o or -cover flags")
+)
 
 // Binary is a coverage-instrumented Go binary that can be reused across tests.
 //
@@ -65,13 +70,20 @@ func BuildBinary(tb testing.TB, importPath string, opts ...BuildOption) *Binary 
 	cfg := newBuildConfig(opts)
 	cfg.importPath = importPath
 
-	validateBuildConfig(tb, cfg)
+	err := validateBuildConfigError(cfg)
+	if err != nil {
+		tb.Fatalf("testastic: %v", err)
+
+		return nil
+	}
 
 	outputPath := filepath.Join(tb.TempDir(), binaryOutputName("binary"))
 
 	output, err := runGoBuild(testingContext(tb), outputPath, cfg)
 	if err != nil {
 		tb.Fatalf("testastic: %s", formatGoBuildError(err, output))
+
+		return nil
 	}
 
 	return &Binary{path: outputPath, workDir: cfg.workDir}
@@ -308,21 +320,85 @@ func newRunCommand(
 	return cmd
 }
 
-func validateBuildConfig(tb testing.TB, cfg *buildConfig) {
-	tb.Helper()
-
-	err := validateBuildConfigError(cfg)
-	if err != nil {
-		tb.Fatalf("testastic: %v", err)
-	}
-}
-
 func validateBuildConfigError(cfg *buildConfig) error {
 	if cfg.importPath == "" {
 		return errBuildBinaryRequiresImportPath
 	}
 
+	if strings.HasPrefix(cfg.importPath, "-") {
+		return fmt.Errorf("invalid importPath %q: %w", cfg.importPath, errBuildBinaryFlagImportPath)
+	}
+
+	return validateBuildArgs(cfg.buildArgs)
+}
+
+func validateBuildArgs(args []string) error {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			break
+		}
+
+		name, value, hasValue, isFlag := parseBuildFlagToken(arg)
+		if !isFlag {
+			continue
+		}
+
+		if isDisallowedBuildFlag(name, value, hasValue) {
+			return fmt.Errorf("invalid build arg %q: %w", arg, errBuildBinaryConflictingArg)
+		}
+
+		if !hasValue && isValueTakingBuildFlag(name) {
+			i++
+		}
+	}
+
 	return nil
+}
+
+func parseBuildFlagToken(arg string) (string, string, bool, bool) {
+	trimmed, ok := strings.CutPrefix(arg, "-")
+	if !ok {
+		return "", "", false, false
+	}
+
+	trimmed, _ = strings.CutPrefix(trimmed, "-")
+	if trimmed == "" || strings.HasPrefix(trimmed, "-") || strings.HasPrefix(trimmed, "=") {
+		return "", "", false, false
+	}
+
+	name, value, hasValue := strings.Cut(trimmed, "=")
+
+	return name, value, hasValue, true
+}
+
+func isDisallowedBuildFlag(name, value string, hasValue bool) bool {
+	switch name {
+	case "o":
+		return true
+	case "cover":
+		if !hasValue {
+			return false
+		}
+
+		enabled, err := strconv.ParseBool(value)
+
+		return err != nil || !enabled
+	default:
+		return false
+	}
+}
+
+func isValueTakingBuildFlag(name string) bool {
+	switch name {
+	case "C", "asmflags", "buildmode", "compiler", "covermode", "coverpkg",
+		"debug-actiongraph", "debug-runtime-trace", "debug-trace",
+		"gccgoflags", "gcflags", "installsuffix", "ldflags",
+		"mod", "modfile", "overlay", "p", "pgo", "pkgdir", "tags", "toolexec":
+		return true
+	default:
+		return false
+	}
 }
 
 func validateRunConfig(tb testing.TB, cfg *runConfig) {
