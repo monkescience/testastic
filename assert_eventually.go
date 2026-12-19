@@ -493,12 +493,7 @@ func EventuallyNoError(tb testing.TB, getErr func() error, timeout time.Duration
 				return eventuallyNoCheckCompletedLine
 			}
 
-			errStr := "nil"
-			if lastErr != nil {
-				errStr = lastErr.Error()
-			}
-
-			return "\n    last error: " + green(errStr)
+			return "\n    last error: " + green(formatError(lastErr))
 		},
 		timeout,
 		cfg,

@@ -651,6 +651,51 @@ func TestEventuallyNoError(t *testing.T) {
 			t.Errorf("expected message to contain last error, got: %s", mt.message)
 		}
 	})
+
+	t.Run("typed-nil error fails on timeout without panicking", func(t *testing.T) {
+		t.Parallel()
+
+		const typedNilRepr = "(*testastic_test.testError)(nil)"
+
+		// given: a check returning a typed-nil concrete error whose Error method dereferences its receiver
+		var typedNilErr *testError
+
+		mt := &mockT{}
+		reqMT := &mockT{}
+
+		// when: calling EventuallyNoError and RequireEventuallyNoError until timeout
+		assertNoPanic(t, func() {
+			testastic.EventuallyNoError(mt, func() error {
+				return typedNilErr
+			}, 30*time.Millisecond, testastic.WithInterval(5*time.Millisecond))
+		})
+		assertNoPanic(t, func() {
+			testastic.RequireEventuallyNoError(reqMT, func() error {
+				return typedNilErr
+			}, 30*time.Millisecond, testastic.WithInterval(5*time.Millisecond))
+		})
+
+		// then: both time out cleanly without panicking and report the typed-nil last error
+		if !mt.failed || mt.fatal {
+			t.Errorf("expected non-fatal EventuallyNoError failure, got failed=%v fatal=%v", mt.failed, mt.fatal)
+		}
+
+		assertMessageLineEquals(t, mt.message, "last error:", typedNilRepr)
+
+		assertFatalFailure(t, reqMT, "RequireEventuallyNoError")
+		assertMessageLineEquals(t, reqMT.message, "last error:", typedNilRepr)
+	})
+
+	t.Run("RequireEventuallyNoError passes on untyped nil", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a check returning an untyped nil error
+		// when: calling RequireEventuallyNoError
+		// then: it passes immediately
+		testastic.RequireEventuallyNoError(t, func() error {
+			return nil
+		}, 1*time.Second)
+	})
 }
 
 func TestEventuallyError(t *testing.T) {

@@ -74,6 +74,33 @@ func assertMessageLineContains(t *testing.T, msg, prefix, want string) {
 	t.Errorf("expected line containing %q in message:\n%s", prefix, msg)
 }
 
+func stripTestANSI(s string) string {
+	s = strings.ReplaceAll(s, "\033[31m", "")
+	s = strings.ReplaceAll(s, "\033[32m", "")
+
+	return strings.ReplaceAll(s, "\033[0m", "")
+}
+
+func assertMessageLineEquals(t *testing.T, msg, prefix, want string) {
+	t.Helper()
+
+	for line := range strings.SplitSeq(msg, "\n") {
+		_, after, found := strings.Cut(line, prefix)
+		if !found {
+			continue
+		}
+
+		got := strings.TrimSpace(stripTestANSI(after))
+		if got != want {
+			t.Errorf("expected line %q value %q, got %q in message:\n%s", prefix, want, got, msg)
+		}
+
+		return
+	}
+
+	t.Errorf("expected line containing %q in message:\n%s", prefix, msg)
+}
+
 func TestEqual(t *testing.T) {
 	t.Parallel()
 
@@ -2084,5 +2111,231 @@ func TestGeneralAssertionMessages(t *testing.T) {
 		if !strings.Contains(mtMapMissing.message, "\n    message:  map missing") {
 			t.Errorf("expected message on MapEqual missing key, got:\n%s", mtMapMissing.message)
 		}
+	})
+}
+
+func TestErrorAssertions_TypedNilError(t *testing.T) {
+	t.Parallel()
+
+	const typedNilRepr = "(*testastic_test.testError)(nil)"
+
+	var typedNilErr *testError
+
+	t.Run("NoError and RequireNoError fail safely on typed-nil error", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a typed-nil concrete pointer error whose Error method dereferences its receiver
+		mt := &mockT{}
+		reqMT := &mockT{}
+
+		// when: asserting NoError and RequireNoError on the typed-nil error
+		assertNoPanic(t, func() {
+			testastic.NoError(mt, typedNilErr)
+		})
+		assertNoPanic(t, func() {
+			testastic.RequireNoError(reqMT, typedNilErr)
+		})
+
+		// then: both fail without panicking and report the typed-nil representation
+		if !mt.failed || mt.fatal {
+			t.Errorf("expected non-fatal NoError failure, got failed=%v fatal=%v", mt.failed, mt.fatal)
+		}
+
+		assertMessageLineEquals(t, mt.message, "expected:", "no error")
+		assertMessageLineEquals(t, mt.message, "actual:", typedNilRepr)
+
+		assertFatalFailure(t, reqMT, "RequireNoError")
+		assertMessageLineEquals(t, reqMT.message, "expected:", "no error")
+		assertMessageLineEquals(t, reqMT.message, "actual:", typedNilRepr)
+	})
+
+	t.Run("NoError preserves untyped nil pass and non-nil error message", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an untyped nil error and a non-nil concrete pointer error
+		passMT := &mockT{}
+		reqPassMT := &mockT{}
+		failMT := &mockT{}
+		concreteErr := &testError{msg: "disk full"}
+
+		// when: asserting NoError and RequireNoError
+		testastic.NoError(passMT, nil)
+		testastic.RequireNoError(reqPassMT, nil)
+		testastic.NoError(failMT, concreteErr)
+
+		// then: untyped nil passes and the non-nil concrete error formats via Error()
+		if passMT.failed {
+			t.Errorf("expected NoError(nil) to pass, got:\n%s", passMT.message)
+		}
+
+		if reqPassMT.failed {
+			t.Errorf("expected RequireNoError(nil) to pass, got:\n%s", reqPassMT.message)
+		}
+
+		if !failMT.failed {
+			t.Fatal("expected NoError on non-nil error to fail")
+		}
+
+		assertMessageLineEquals(t, failMT.message, "actual:", "disk full")
+	})
+
+	t.Run("ErrorIs and RequireErrorIs format typed-nil err and target safely", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			name         string
+			err          error
+			target       error
+			wantExpected string
+			wantActual   string
+		}{
+			{
+				name:         "typed-nil err with non-nil target",
+				err:          typedNilErr,
+				target:       &testError{msg: "expected target"},
+				wantExpected: "expected target",
+				wantActual:   typedNilRepr,
+			},
+			{
+				name:         "non-nil err with typed-nil target",
+				err:          errors.New("actual failure"),
+				target:       typedNilErr,
+				wantExpected: typedNilRepr,
+				wantActual:   "actual failure",
+			},
+			{
+				name:         "typed-nil err with untyped nil target",
+				err:          typedNilErr,
+				target:       nil,
+				wantExpected: "nil",
+				wantActual:   typedNilRepr,
+			},
+			{
+				name:         "untyped nil err with typed-nil target",
+				err:          nil,
+				target:       typedNilErr,
+				wantExpected: typedNilRepr,
+				wantActual:   "nil",
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				// given: non-exiting testing doubles and mismatched errors with a typed-nil side
+				mt := &mockT{}
+				reqMT := &mockT{}
+
+				// when: asserting ErrorIs and RequireErrorIs
+				assertNoPanic(t, func() {
+					testastic.ErrorIs(mt, tc.err, tc.target)
+				})
+				assertNoPanic(t, func() {
+					testastic.RequireErrorIs(reqMT, tc.err, tc.target)
+				})
+
+				// then: both fail without panicking and format expected and actual safely
+				if !mt.failed || mt.fatal {
+					t.Errorf("expected non-fatal ErrorIs failure, got failed=%v fatal=%v", mt.failed, mt.fatal)
+				}
+
+				assertMessageLineEquals(t, mt.message, "expected:", tc.wantExpected)
+				assertMessageLineEquals(t, mt.message, "actual:", tc.wantActual)
+
+				assertFatalFailure(t, reqMT, "RequireErrorIs")
+				assertMessageLineEquals(t, reqMT.message, "expected:", tc.wantExpected)
+				assertMessageLineEquals(t, reqMT.message, "actual:", tc.wantActual)
+			})
+		}
+	})
+
+	t.Run("ErrorContains and RequireErrorContains fail safely on typed-nil error", func(t *testing.T) {
+		t.Parallel()
+
+		substrings := []string{"boom", "", "nil", "testError"}
+
+		for _, substr := range substrings {
+			t.Run("substring="+strconv.Quote(substr), func(t *testing.T) {
+				t.Parallel()
+
+				// given: a typed-nil concrete error and a substring that may match its type name
+				mt := &mockT{}
+				reqMT := &mockT{}
+
+				// when: asserting ErrorContains and RequireErrorContains
+				assertNoPanic(t, func() {
+					testastic.ErrorContains(mt, typedNilErr, substr)
+				})
+				assertNoPanic(t, func() {
+					testastic.RequireErrorContains(reqMT, typedNilErr, substr)
+				})
+
+				// then: both fail without panicking and report the typed-nil representation
+				if !mt.failed || mt.fatal {
+					t.Errorf("expected non-fatal ErrorContains failure, got failed=%v fatal=%v", mt.failed, mt.fatal)
+				}
+
+				assertMessageLineEquals(t, mt.message, "actual:", typedNilRepr)
+
+				assertFatalFailure(t, reqMT, "RequireErrorContains")
+				assertMessageLineEquals(t, reqMT.message, "actual:", typedNilRepr)
+			})
+		}
+	})
+
+	t.Run("ErrorContains preserves untyped nil and non-nil error behavior", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an untyped nil error and a non-nil concrete error
+		nilMT := &mockT{}
+		mismatchMT := &mockT{}
+		concreteErr := &testError{msg: "connection reset"}
+
+		// when: asserting ErrorContains on untyped nil and non-nil errors
+		testastic.ErrorContains(nilMT, nil, "reset")
+		testastic.ErrorContains(t, concreteErr, "reset")
+		testastic.ErrorContains(mismatchMT, concreteErr, "timeout")
+
+		// then: untyped nil reports nil and non-nil errors format via Error()
+		if !nilMT.failed {
+			t.Fatal("expected ErrorContains(nil, ...) to fail")
+		}
+
+		assertMessageLineEquals(t, nilMT.message, "actual:", "nil")
+
+		if !mismatchMT.failed {
+			t.Fatal("expected ErrorContains mismatch to fail")
+		}
+
+		assertMessageLineEquals(t, mismatchMT.message, "actual:", "connection reset")
+	})
+
+	t.Run("ErrorAs and RequireErrorAs fail safely on typed-nil error", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a typed-nil concrete error and an unrelated error target type
+		mt := &mockT{}
+		reqMT := &mockT{}
+
+		var target *testTimeoutError
+
+		// when: asserting ErrorAs and RequireErrorAs
+		assertNoPanic(t, func() {
+			testastic.ErrorAs(mt, typedNilErr, &target)
+		})
+		assertNoPanic(t, func() {
+			testastic.RequireErrorAs(reqMT, typedNilErr, &target)
+		})
+
+		// then: both fail without panicking and report the typed-nil representation
+		if !mt.failed || mt.fatal {
+			t.Errorf("expected non-fatal ErrorAs failure, got failed=%v fatal=%v", mt.failed, mt.fatal)
+		}
+
+		assertMessageLineEquals(t, mt.message, "actual:", typedNilRepr)
+
+		assertFatalFailure(t, reqMT, "RequireErrorAs")
+		assertMessageLineEquals(t, reqMT.message, "actual:", typedNilRepr)
 	})
 }

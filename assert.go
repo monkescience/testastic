@@ -106,7 +106,7 @@ func NoError(tb testing.TB, err error, opts ...AssertOption) {
 	tb.Helper()
 
 	if err != nil {
-		fail(tb, "NoError", "no error", err.Error(), opts)
+		fail(tb, "NoError", "no error", formatError(err), opts)
 	}
 }
 
@@ -128,17 +128,7 @@ func ErrorIs(tb testing.TB, err, target error, opts ...AssertOption) {
 		return
 	}
 
-	errStr := nilTypeName
-	if err != nil {
-		errStr = err.Error()
-	}
-
-	targetStr := nilTypeName
-	if target != nil {
-		targetStr = target.Error()
-	}
-
-	fail(tb, "ErrorIs", targetStr, errStr, opts)
+	fail(tb, "ErrorIs", formatError(target), formatError(err), opts)
 }
 
 // ErrorContains asserts that err is non-nil and its message contains the given substring.
@@ -147,14 +137,15 @@ func ErrorContains(tb testing.TB, err error, substring string, opts ...AssertOpt
 
 	wantMsg := "error containing " + fmt.Sprintf("%q", substring)
 
-	if err == nil {
-		fail(tb, "ErrorContains", wantMsg, "nil", opts)
+	if isNilReceiver(err) {
+		fail(tb, "ErrorContains", wantMsg, formatError(err), opts)
 
 		return
 	}
 
-	if !strings.Contains(err.Error(), substring) {
-		fail(tb, "ErrorContains", wantMsg, err.Error(), opts)
+	msg := err.Error()
+	if !strings.Contains(msg, substring) {
+		fail(tb, "ErrorContains", wantMsg, msg, opts)
 	}
 }
 
@@ -180,12 +171,7 @@ func ErrorAs(tb testing.TB, err error, target any, opts ...AssertOption) {
 		return
 	}
 
-	errStr := nilTypeName
-	if err != nil {
-		errStr = err.Error()
-	}
-
-	fail(tb, "ErrorAs", fmt.Sprintf("error assignable to %T", target), errStr, opts)
+	fail(tb, "ErrorAs", fmt.Sprintf("error assignable to %T", target), formatError(err), opts)
 }
 
 func validateErrorAsTarget(target any) string {
@@ -634,6 +620,18 @@ func isNilReceiver(value any) bool {
 	default:
 		return false
 	}
+}
+
+func formatError(err error) string {
+	if err == nil {
+		return nilTypeName
+	}
+
+	if isNilReceiver(err) {
+		return fmt.Sprintf("(%T)(nil)", err)
+	}
+
+	return err.Error()
 }
 
 // formatVal formats a value for display in error messages.
