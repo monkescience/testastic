@@ -1,5 +1,16 @@
 # Changelog
 
+## [v0.6.1](https://github.com/monkescience/testastic/compare/v0.6.0...v0.6.1) (2026-12-19)
+
+### Features
+
+- **assert:** accept defined string and byte-slice inputs ([fd914e5](https://github.com/monkescience/testastic/commit/fd914e56e92838a004bfc6bbe974ddf6bab796b3))
+
+### Bug Fixes
+
+- **color:** honor falsy FORCE_COLOR/CI, stdout TTY, and live env ([1050ca7](https://github.com/monkescience/testastic/commit/1050ca74808863412bc6448ff135d35b0f75e876))
+- **process:** validate BuildBinary importPath and build args ([6b20825](https://github.com/monkescience/testastic/commit/6b208256d206c145f4ec3eb8c4dc39086452158c))
+
 ## [v0.6.0](https://github.com/monkescience/testastic/compare/v0.5.0...v0.6.0) (2026-12-19)
 
 ### ⚠ BREAKING CHANGES
