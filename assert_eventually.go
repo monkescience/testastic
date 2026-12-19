@@ -47,8 +47,10 @@ func (s *eventuallyCheckState) cancel() {
 	s.state.CompareAndSwap(eventuallyCheckPending, eventuallyCheckCanceled)
 }
 
-// Default configuration values for Eventually.
-const defaultEventuallyInterval = 100 * time.Millisecond
+const (
+	defaultEventuallyInterval      = 100 * time.Millisecond
+	eventuallyNoCheckCompletedLine = "\n    no check completed before timeout"
+)
 
 const (
 	eventuallyCheckPending uint32 = iota
@@ -333,7 +335,13 @@ func Eventually(tb testing.TB, condition func() bool, timeout time.Duration, opt
 		"Eventually",
 		condition,
 		func(v bool) bool { return v },
-		func(_ bool, _ bool) string { return "" },
+		func(_ bool, hasValue bool) string {
+			if !hasValue {
+				return eventuallyNoCheckCompletedLine
+			}
+
+			return ""
+		},
 		timeout,
 		cfg,
 	)
@@ -357,7 +365,13 @@ func EventuallyFalse(tb testing.TB, condition func() bool, timeout time.Duration
 		"EventuallyFalse",
 		condition,
 		func(v bool) bool { return !v },
-		func(_ bool, _ bool) string { return "" },
+		func(_ bool, hasValue bool) string {
+			if !hasValue {
+				return eventuallyNoCheckCompletedLine
+			}
+
+			return ""
+		},
 		timeout,
 		cfg,
 	)
@@ -476,7 +490,7 @@ func EventuallyNoError(tb testing.TB, getErr func() error, timeout time.Duration
 		func(err error) bool { return err == nil },
 		func(lastErr error, hasValue bool) string {
 			if !hasValue {
-				return "\n    no check completed before timeout"
+				return eventuallyNoCheckCompletedLine
 			}
 
 			errStr := "nil"
@@ -484,7 +498,7 @@ func EventuallyNoError(tb testing.TB, getErr func() error, timeout time.Duration
 				errStr = lastErr.Error()
 			}
 
-			return "\n    last error: " + red(errStr)
+			return "\n    last error: " + green(errStr)
 		},
 		timeout,
 		cfg,
@@ -509,7 +523,13 @@ func EventuallyError(tb testing.TB, getErr func() error, timeout time.Duration, 
 		"EventuallyError",
 		getErr,
 		func(err error) bool { return err != nil },
-		func(_ error, _ bool) string { return "" },
+		func(_ error, hasValue bool) string {
+			if !hasValue {
+				return eventuallyNoCheckCompletedLine
+			}
+
+			return ""
+		},
 		timeout,
 		cfg,
 	)

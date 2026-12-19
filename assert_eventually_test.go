@@ -933,3 +933,232 @@ func TestEventually_DoesNotStartCheckAtTimeout(t *testing.T) {
 		t.Errorf("expected one condition check, got %d", got)
 	}
 }
+
+func TestEventually_TimeoutDiagnostics(t *testing.T) {
+	t.Parallel()
+
+	t.Run("blocked callback reports no check completed before timeout", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			name      string
+			wantFatal bool
+			run       func(mt *mockT, release <-chan struct{})
+		}{
+			{
+				name: "Eventually",
+				run: func(mt *mockT, release <-chan struct{}) {
+					testastic.Eventually(mt, func() bool {
+						<-release
+
+						return false
+					}, 20*time.Millisecond)
+				},
+			},
+			{
+				name: "EventuallyFalse",
+				run: func(mt *mockT, release <-chan struct{}) {
+					testastic.EventuallyFalse(mt, func() bool {
+						<-release
+
+						return true
+					}, 20*time.Millisecond)
+				},
+			},
+			{
+				name: "EventuallyError",
+				run: func(mt *mockT, release <-chan struct{}) {
+					testastic.EventuallyError(mt, func() error {
+						<-release
+
+						return nil
+					}, 20*time.Millisecond)
+				},
+			},
+			{
+				name:      "RequireEventually",
+				wantFatal: true,
+				run: func(mt *mockT, release <-chan struct{}) {
+					testastic.RequireEventually(mt, func() bool {
+						<-release
+
+						return false
+					}, 20*time.Millisecond)
+				},
+			},
+			{
+				name:      "RequireEventuallyFalse",
+				wantFatal: true,
+				run: func(mt *mockT, release <-chan struct{}) {
+					testastic.RequireEventuallyFalse(mt, func() bool {
+						<-release
+
+						return true
+					}, 20*time.Millisecond)
+				},
+			},
+			{
+				name:      "RequireEventuallyError",
+				wantFatal: true,
+				run: func(mt *mockT, release <-chan struct{}) {
+					testastic.RequireEventuallyError(mt, func() error {
+						<-release
+
+						return nil
+					}, 20*time.Millisecond)
+				},
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				// given: a callback that stays blocked past the assertion timeout
+				release := make(chan struct{})
+				defer close(release)
+
+				mt := &mockT{}
+
+				// when: the eventual assertion times out before any check completes
+				tc.run(mt, release)
+
+				// then: the failure reports that no check completed before timeout
+				testastic.True(t, mt.failed)
+				testastic.Equal(t, tc.wantFatal, mt.fatal)
+				testastic.Contains(t, mt.message, "\n    no check completed before timeout\n    timed out after")
+			})
+		}
+	})
+
+	t.Run("completed failing checks omit no check completed diagnostic", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			name      string
+			wantFatal bool
+			run       func(mt *mockT)
+		}{
+			{
+				name: "Eventually",
+				run: func(mt *mockT) {
+					testastic.Eventually(mt, func() bool {
+						return false
+					}, 50*time.Millisecond, testastic.WithInterval(5*time.Millisecond))
+				},
+			},
+			{
+				name: "EventuallyFalse",
+				run: func(mt *mockT) {
+					testastic.EventuallyFalse(mt, func() bool {
+						return true
+					}, 50*time.Millisecond, testastic.WithInterval(5*time.Millisecond))
+				},
+			},
+			{
+				name: "EventuallyError",
+				run: func(mt *mockT) {
+					testastic.EventuallyError(mt, func() error {
+						return nil
+					}, 50*time.Millisecond, testastic.WithInterval(5*time.Millisecond))
+				},
+			},
+			{
+				name:      "RequireEventually",
+				wantFatal: true,
+				run: func(mt *mockT) {
+					testastic.RequireEventually(mt, func() bool {
+						return false
+					}, 50*time.Millisecond, testastic.WithInterval(5*time.Millisecond))
+				},
+			},
+			{
+				name:      "RequireEventuallyFalse",
+				wantFatal: true,
+				run: func(mt *mockT) {
+					testastic.RequireEventuallyFalse(mt, func() bool {
+						return true
+					}, 50*time.Millisecond, testastic.WithInterval(5*time.Millisecond))
+				},
+			},
+			{
+				name:      "RequireEventuallyError",
+				wantFatal: true,
+				run: func(mt *mockT) {
+					testastic.RequireEventuallyError(mt, func() error {
+						return nil
+					}, 50*time.Millisecond, testastic.WithInterval(5*time.Millisecond))
+				},
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				// given: a fast callback that returns a non-matching value
+				mt := &mockT{}
+
+				// when: the eventual assertion times out after completing checks
+				tc.run(mt)
+
+				// then: the failure keeps the concise timeout output without the incomplete-check diagnostic
+				testastic.True(t, mt.failed)
+				testastic.Equal(t, tc.wantFatal, mt.fatal)
+				testastic.Contains(t, mt.message, "timed out after")
+				testastic.NotContains(t, mt.message, "no check completed before timeout")
+			})
+		}
+	})
+}
+
+func TestEventuallyNoError_ColorsLastErrorGreen(t *testing.T) {
+	const (
+		ansiRed   = "\033[31m"
+		ansiGreen = "\033[32m"
+		ansiReset = "\033[0m"
+	)
+
+	cases := []struct {
+		name      string
+		wantFatal bool
+		run       func(mt *mockT)
+	}{
+		{
+			name: "EventuallyNoError",
+			run: func(mt *mockT) {
+				testastic.EventuallyNoError(mt, func() error {
+					return errors.New("persistent error")
+				}, 50*time.Millisecond, testastic.WithInterval(5*time.Millisecond))
+			},
+		},
+		{
+			name:      "RequireEventuallyNoError",
+			wantFatal: true,
+			run: func(mt *mockT) {
+				testastic.RequireEventuallyNoError(mt, func() error {
+					return errors.New("persistent error")
+				}, 50*time.Millisecond, testastic.WithInterval(5*time.Millisecond))
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// given: ANSI colors are forced on via FORCE_COLOR with NO_COLOR unset
+			t.Setenv("NO_COLOR", "")
+			t.Setenv("FORCE_COLOR", "1")
+
+			mt := &mockT{}
+
+			// when: the eventual no-error assertion times out with a non-nil error
+			tc.run(mt)
+
+			// then: the actual last error is wrapped in green ANSI escape codes rather than red
+			testastic.True(t, mt.failed)
+			testastic.Equal(t, tc.wantFatal, mt.fatal)
+			testastic.Contains(t, mt.message, "\n    last error: "+ansiGreen+"persistent error"+ansiReset)
+			testastic.NotContains(t, mt.message, ansiRed+"persistent error"+ansiReset)
+		})
+	}
+}
