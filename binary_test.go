@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/monkescience/testastic"
@@ -547,6 +548,58 @@ func TestBinaryRunWithOptions_validation(t *testing.T) {
 				t.Errorf("unexpected error message: %s", mt.message)
 			}
 		})
+	}
+}
+
+func TestBinaryRunWithOptions_blockedStdin(t *testing.T) {
+	t.Parallel()
+
+	// given: a caller-owned pipe with no input and a fallback close for a stalled run
+	mt := newProcessMockT()
+	defer mt.cleanup()
+
+	reader, writer := io.Pipe()
+	defer func() { _ = reader.Close() }()
+	defer func() { _ = writer.Close() }()
+
+	fallback := time.AfterFunc(2*time.Second, func() { _ = writer.Close() })
+	defer fallback.Stop()
+
+	// when: the stdin-copying command reaches its deadline
+	runExpectingFatal(func() {
+		testCLI.RunWithOptions(mt, []string{"stdin"},
+			testastic.WithStdin(reader), testastic.WithRunTimeout(50*time.Millisecond))
+	})
+
+	// then: the configured timeout is reported before the producer closes the pipe
+	if !fallback.Stop() {
+		t.Error("run waited for the stdin fallback close")
+	}
+
+	fatal, msg := mt.result()
+	if !fatal || !strings.Contains(msg, "timed out after 50ms") {
+		t.Errorf("expected a fatal 50ms timeout, got %q", msg)
+	}
+}
+
+func TestBinaryRunWithOptions_stdinReadError(t *testing.T) {
+	t.Parallel()
+
+	// given: a reader that fails before delivering input
+	mt := newProcessMockT()
+	defer mt.cleanup()
+
+	input := iotest.ErrReader(io.ErrUnexpectedEOF)
+
+	// when: the command copies stdin and exits successfully at EOF
+	runExpectingFatal(func() {
+		testCLI.RunWithOptions(mt, []string{"stdin"}, testastic.WithStdin(input))
+	})
+
+	// then: the input failure is still fatal
+	fatal, msg := mt.result()
+	if !fatal || !strings.Contains(msg, io.ErrUnexpectedEOF.Error()) {
+		t.Errorf("expected a fatal stdin read error, got %q", msg)
 	}
 }
 

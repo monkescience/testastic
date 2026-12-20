@@ -228,7 +228,15 @@ func (b *Binary) RunWithOptions(tb testing.TB, args []string, opts ...RunOption)
 
 	cmd := newRunCommand(ctx, b.path, args, cfg, stdout, stderr, coverDir)
 
-	err := cmd.Run()
+	var err error
+
+	if _, ok := cfg.stdin.(*os.File); ok || cfg.stdin == nil {
+		cmd.Stdin = cfg.stdin
+		err = cmd.Run()
+	} else {
+		err = runWithStdin(cmd, cfg.stdin)
+	}
+
 	result := &RunResult{
 		Stdout:   stdout.String(),
 		Stderr:   stderr.String(),
@@ -244,6 +252,71 @@ func (b *Binary) RunWithOptions(tb testing.TB, args []string, opts ...RunOption)
 	}
 
 	return resolveRunOutcome(ctx, tb, err, result, cfg.timeout)
+}
+
+func runWithStdin(cmd *exec.Cmd, stdin io.Reader) error {
+	pipe, err := cmd.StdinPipe()
+	if err != nil {
+		return fmt.Errorf("open stdin: %w", err)
+	}
+
+	err = cmd.Start()
+	if err != nil {
+		return fmt.Errorf("start command: %w", err)
+	}
+
+	done := make(chan struct{})
+	defer close(done)
+
+	readErr := make(chan error, 1)
+
+	go func() {
+		readErr <- copyStdin(pipe, stdin, done)
+
+		_ = pipe.Close()
+	}()
+
+	err = cmd.Wait()
+	if err != nil {
+		return fmt.Errorf("wait for command: %w", err)
+	}
+
+	select {
+	case err := <-readErr:
+		return err
+	default:
+		return nil
+	}
+}
+
+func copyStdin(pipe io.Writer, stdin io.Reader, done <-chan struct{}) error {
+	const bufferSize = 32 * 1024
+
+	buf := make([]byte, bufferSize)
+
+	for {
+		select {
+		case <-done:
+			return nil
+		default:
+		}
+
+		n, err := stdin.Read(buf)
+		if n > 0 {
+			_, writeErr := pipe.Write(buf[:n])
+			if writeErr != nil {
+				return nil //nolint:nilerr // A child may exit successfully without consuming all input.
+			}
+		}
+
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+
+		if err != nil {
+			return fmt.Errorf("read stdin: %w", err)
+		}
+	}
 }
 
 // resolveRunOutcome classifies a failed run. A timeout and an infrastructure
@@ -290,7 +363,9 @@ type runTimeoutOption struct{ duration time.Duration }
 
 func (o runTimeoutOption) applyRun(c *runConfig) { c.timeout = o.duration }
 
-// WithStdin sets stdin for a single CLI run.
+// WithStdin sets stdin for a single CLI run. The caller retains ownership of r.
+// A blocked Read can outlive the run. For streaming input, arrange to unblock
+// any pending read before reusing the reader.
 func WithStdin(r io.Reader) RunOption {
 	return stdinOption{reader: r}
 }
@@ -346,7 +421,7 @@ func newRunCommand(
 	cmd.WaitDelay = min(cfg.timeout, maxRunWaitDelay)
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
-	cmd.Stdin = cfg.stdin
+
 	cmd.Env = append(append(os.Environ(), cfg.env...), "GOCOVERDIR="+coverDir)
 	cmd.Dir = cfg.workDir
 
