@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -436,12 +437,10 @@ func isValueTakingBuildFlag(name string) bool {
 func validateRunConfig(tb testing.TB, cfg *runConfig) bool {
 	tb.Helper()
 
-	for _, e := range cfg.env {
-		if strings.HasPrefix(e, "GOCOVERDIR=") {
-			tb.Fatalf("testastic: WithEnv must not include GOCOVERDIR, use WithCoverDir instead")
+	if slices.ContainsFunc(cfg.env, isGoCoverDirEnv) {
+		tb.Fatalf("testastic: WithEnv must not include GOCOVERDIR, use WithCoverDir instead")
 
-			return false
-		}
+		return false
 	}
 
 	if cfg.timeout < 0 {

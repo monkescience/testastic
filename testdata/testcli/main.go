@@ -85,7 +85,39 @@ func main() {
 			os.Exit(1)
 		}
 	case "env":
-		fmt.Fprint(os.Stdout, os.Getenv(os.Args[2]))
+		if len(os.Args) < 3 {
+			fmt.Fprint(os.Stderr, "env requires variable name")
+			os.Exit(2)
+		}
+
+		value := os.Getenv(os.Args[2])
+		fmt.Fprint(os.Stdout, value)
+
+		if len(os.Args) >= 4 && os.Args[3] != "" {
+			tmpPath := os.Args[3] + ".tmp"
+
+			err := os.WriteFile(tmpPath, []byte(value), 0o600)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "write env file: %v", err)
+				os.Exit(1)
+			}
+
+			err = os.Rename(tmpPath, os.Args[3])
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "rename env file: %v", err)
+				os.Exit(1)
+			}
+		}
+
+		if len(os.Args) >= 5 {
+			duration, err := time.ParseDuration(os.Args[4])
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "invalid duration: %v", err)
+				os.Exit(2)
+			}
+
+			time.Sleep(duration)
+		}
 	case "cwd":
 		wd, err := os.Getwd()
 		if err != nil {

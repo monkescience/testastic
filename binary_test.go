@@ -481,6 +481,24 @@ func TestBinaryRunWithOptions_validation(t *testing.T) {
 			wantMessage: "must not include GOCOVERDIR",
 		},
 		{
+			name:   "malformed GOCOVERDIR without equals passes env guard",
+			binary: testCLI,
+			opts: []testastic.RunOption{
+				testastic.WithEnv("GOCOVERDIR"),
+				testastic.WithRunTimeout(-time.Second),
+			},
+			wantMessage: "WithRunTimeout must not be negative",
+		},
+		{
+			name:   "malformed entry with empty key passes env guard",
+			binary: testCLI,
+			opts: []testastic.RunOption{
+				testastic.WithEnv("=value"),
+				testastic.WithRunTimeout(-time.Second),
+			},
+			wantMessage: "WithRunTimeout must not be negative",
+		},
+		{
 			name:        "negative run timeout",
 			binary:      testCLI,
 			opts:        []testastic.RunOption{testastic.WithRunTimeout(-time.Second)},
@@ -867,27 +885,6 @@ func TestBinaryRun(t *testing.T) {
 
 		if elapsed >= 1200*time.Millisecond {
 			t.Errorf("expected timeout before descendant exited, took %v", elapsed)
-		}
-	})
-
-	t.Run("rejects GOCOVERDIR in run env", func(t *testing.T) {
-		// given: an env override that tries to replace the coverage directory
-		mt := newProcessMockT()
-		defer mt.cleanup()
-
-		// when: running with a forbidden env key
-		runExpectingFatal(func() {
-			testCLI.RunWithOptions(mt, []string{"stdout", "ignored"}, testastic.WithEnv("GOCOVERDIR=/tmp/cover"))
-		})
-
-		// then: the test fails with a validation error
-		fatal, msg := mt.result()
-		if !fatal {
-			t.Error("expected GOCOVERDIR in WithEnv to fail fatally")
-		}
-
-		if !strings.Contains(msg, "WithEnv must not include GOCOVERDIR") {
-			t.Errorf("unexpected error message: %s", msg)
 		}
 	})
 }
@@ -1501,6 +1498,75 @@ func TestNewBinary_relativePath(t *testing.T) {
 			t.Errorf("got cwd %q, want same file as %q", result.Stdout, otherDir)
 		}
 	})
+}
+
+func TestBinaryRunWithOptions_goCoverDirEnvGuard(t *testing.T) {
+	t.Parallel()
+
+	rejectedCases := []struct {
+		name  string
+		entry string
+	}{
+		{name: "uppercase GOCOVERDIR", entry: "GOCOVERDIR=/tmp/cov"},
+		{name: "lowercase gocoverdir", entry: "gocoverdir=/tmp/cov"},
+		{name: "mixed-case GoCoverDir", entry: "GoCoverDir=/tmp/cov"},
+	}
+
+	for _, tc := range rejectedCases {
+		t.Run("rejects "+tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// given: a WithEnv entry whose key matches GOCOVERDIR
+			mt := newProcessMockT()
+			defer mt.cleanup()
+
+			// when: running the binary with the forbidden env entry
+			runExpectingFatal(func() {
+				testCLI.RunWithOptions(mt, []string{"stdout", "ignored"}, testastic.WithEnv(tc.entry))
+			})
+
+			// then: RunWithOptions fails fatally with the GOCOVERDIR validation message
+			fatal, msg := mt.result()
+			if !fatal {
+				t.Errorf("expected %q in WithEnv to fail fatally", tc.entry)
+			}
+
+			const wantMsg = "testastic: WithEnv must not include GOCOVERDIR, use WithCoverDir instead"
+			if msg != wantMsg {
+				t.Errorf("got error message %q, want %q", msg, wantMsg)
+			}
+		})
+	}
+
+	allowedCases := []struct {
+		name  string
+		key   string
+		value string
+	}{
+		{name: "GOCOVERDIR prefix in key", key: "GOCOVERDIR_EXTRA", value: "ok"},
+		{name: "GOCOVERDIR suffix in key", key: "MY_GOCOVERDIR", value: "ok"},
+	}
+
+	for _, tc := range allowedCases {
+		t.Run("allows "+tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// given: a WithEnv entry whose key only shares a prefix or suffix with GOCOVERDIR
+			entry := tc.key + "=" + tc.value
+
+			// when: running the binary and inspecting the variable in the subprocess
+			result := testCLI.RunWithOptions(t, []string{"env", tc.key}, testastic.WithEnv(entry))
+
+			// then: the subprocess runs cleanly and observes the configured value
+			if result.ExitCode != 0 {
+				t.Errorf("got exit code %d, want 0", result.ExitCode)
+			}
+
+			if result.Stdout != tc.value {
+				t.Errorf("got stdout %q, want %q", result.Stdout, tc.value)
+			}
+		})
+	}
 }
 
 func testBinaryName(base string) string {

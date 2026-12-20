@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -499,12 +500,10 @@ func validateProcessConfig(tb testing.TB, cfg *processConfig) bool {
 		return false
 	}
 
-	for _, e := range cfg.env {
-		if strings.HasPrefix(e, "GOCOVERDIR=") {
-			tb.Fatalf("testastic: WithEnv must not include GOCOVERDIR; use WithCoverDir instead")
+	if slices.ContainsFunc(cfg.env, isGoCoverDirEnv) {
+		tb.Fatalf("testastic: WithEnv must not include GOCOVERDIR; use WithCoverDir instead")
 
-			return false
-		}
+		return false
 	}
 
 	if cfg.portSet && (cfg.port <= 0 || cfg.port > maxTCPPort) {
@@ -532,6 +531,12 @@ func validateProcessConfig(tb testing.TB, cfg *processConfig) bool {
 	}
 
 	return true
+}
+
+func isGoCoverDirEnv(entry string) bool {
+	key, _, ok := strings.Cut(entry, "=")
+
+	return ok && strings.EqualFold(key, "GOCOVERDIR")
 }
 
 func applyProcessDefaults(cfg *processConfig) {
