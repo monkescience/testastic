@@ -1,4 +1,4 @@
-# golangci-lint 2.13.1
+# golangci-lint 2.16.0
 version: "2"
 
 run:
@@ -208,7 +208,7 @@ linters:
   # Intentionally not default: too noisy, overlaps better-focused linters, or
   # conflicts with the style this config encourages.
   # - cyclop: overlaps with gocognit/nestif/funlen complexity checks
-  # - exhaustruct: too strict for ordinary DTO/options structs
+  # - exhaustruct_v5: too strict for ordinary DTO/options structs
   # - gochecknoglobals: too strict; consts, sentinels, and package vars can be valid
   # - gocyclo: overlaps with gocognit
   # - ireturn: conflicts with idiomatic interfaces at package boundaries
@@ -216,6 +216,7 @@ linters:
   # - varnamelen: high false-positive rate on idiomatic short local names
 
   # Deprecated: never enable. Use the current replacements instead.
+  # - exhaustruct: use exhaustruct_v5
   # - gomodguard: use gomodguard_v2
   # - wsl: use wsl_v5
 
