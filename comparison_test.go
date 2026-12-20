@@ -726,3 +726,323 @@ func TestStructuredDiagnosticMissingMatcher(t *testing.T) {
 		}
 	})
 }
+
+func assertDiffTokens(t *testing.T, message string, wantChanged, forbidChanged, forbidAll []string) {
+	t.Helper()
+
+	var changedLines []string
+
+	for line := range strings.SplitSeq(message, "\n") {
+		if isChangedDiffLine(line) {
+			changedLines = append(changedLines, line)
+		}
+	}
+
+	changedText := strings.Join(changedLines, "\n")
+
+	for _, token := range wantChanged {
+		if !strings.Contains(changedText, token) {
+			t.Errorf("expected changed diff lines to contain %q, got:\n%s", token, message)
+		}
+	}
+
+	for _, token := range forbidChanged {
+		if strings.Contains(changedText, token) {
+			t.Errorf("expected changed diff lines not to contain %q, got:\n%s", token, message)
+		}
+	}
+
+	for _, token := range forbidAll {
+		if strings.Contains(message, token) {
+			t.Errorf("expected diff not to contain %q, got:\n%s", token, message)
+		}
+	}
+}
+
+func TestStructuredDiagnosticIgnoreArrayPaths(t *testing.T) {
+	t.Parallel()
+
+	formats := []struct {
+		name            string
+		ext             string
+		assert          func(testing.TB, string, any, ...testastic.DocumentOption)
+		items           func(string, string) string
+		itemsOne        func(string) string
+		itemsThree      func(string, string, string) string
+		matrix          func(string, string) string
+		unordered       func(string, string, string) string
+		unorderedMatrix func(string, string, string) string
+		passCase        func(string, string) string
+	}{
+		{
+			name:   "JSON",
+			ext:    ".json",
+			assert: testastic.AssertJSON,
+			items: func(first, second string) string {
+				return `{"items":["` + first + `","` + second + `"]}`
+			},
+			itemsOne: func(first string) string {
+				return `{"items":["` + first + `"]}`
+			},
+			itemsThree: func(first, second, third string) string {
+				return `{"items":["` + first + `","` + second + `","` + third + `"]}`
+			},
+			matrix: func(first, second string) string {
+				return `{"matrix":[["keep00","` + first + `"],["` + second + `","keep11"]]}`
+			},
+			unordered: func(first, second, status string) string {
+				return `{"items":["` + first + `","` + second + `"],"status":"` + status + `"}`
+			},
+			unorderedMatrix: func(first, second, keep01 string) string {
+				return `{"matrix":[["` + first + `","` + second + `"],["keep00","` + keep01 + `"]]}`
+			},
+			passCase: func(item, cell string) string {
+				return `{"items":["` + item + `","same1"],"matrix":[["keep","` + cell + `"]]}`
+			},
+		},
+		{
+			name:   "YAML",
+			ext:    ".yaml",
+			assert: testastic.AssertYAML,
+			items: func(first, second string) string {
+				return "items:\n  - " + first + "\n  - " + second + "\n"
+			},
+			itemsOne: func(first string) string {
+				return "items:\n  - " + first + "\n"
+			},
+			itemsThree: func(first, second, third string) string {
+				return "items:\n  - " + first + "\n  - " + second + "\n  - " + third + "\n"
+			},
+			matrix: func(first, second string) string {
+				return "matrix:\n  - [keep00, " + first + "]\n  - [" + second + ", keep11]\n"
+			},
+			unordered: func(first, second, status string) string {
+				return "items:\n  - " + first + "\n  - " + second + "\nstatus: " + status + "\n"
+			},
+			unorderedMatrix: func(first, second, keep01 string) string {
+				return "matrix:\n  - [" + first + ", " + second + "]\n  - [keep00, " + keep01 + "]\n"
+			},
+			passCase: func(item, cell string) string {
+				return "items:\n  - " + item + "\n  - same1\nmatrix:\n  - [keep, " + cell + "]\n"
+			},
+		},
+	}
+
+	for _, format := range formats {
+		t.Run(format.name, func(t *testing.T) {
+			t.Parallel()
+
+			t.Run("omits ignored array element from diff while reporting later index", func(t *testing.T) {
+				t.Parallel()
+
+				// given: expected and actual arrays differing at ignored index 0 and failing index 1
+				expectedFile := writeComparisonExpected(t, "expected"+format.ext, format.items("exp0", "exp1"))
+				mt := &mockT{}
+
+				// when: asserting with IgnoreFields targeting index 0
+				format.assert(mt, expectedFile, format.items("act0", "act1"), testastic.IgnoreFields("$.items[0]"))
+
+				// then: index 0 has no diff changes while index 1 is reported
+				if !mt.failed || mt.fatal {
+					t.Fatalf("expected a nonfatal mismatch, got: %s", mt.message)
+				}
+
+				assertDiffTokens(t, mt.message,
+					[]string{"exp1", "act1"},
+					[]string{"exp0", "act0"},
+					[]string{"exp0"},
+				)
+			})
+
+			t.Run("omits ignored nested array element from diff", func(t *testing.T) {
+				t.Parallel()
+
+				// given: expected and actual nested arrays differing at ignored [0][1] and failing [1][0]
+				expectedFile := writeComparisonExpected(t, "expected"+format.ext, format.matrix("exp01", "exp10"))
+				mt := &mockT{}
+
+				// when: asserting with IgnoreFields targeting the nested element
+				format.assert(mt, expectedFile, format.matrix("act01", "act10"),
+					testastic.IgnoreFields("$.matrix[0][1]"))
+
+				// then: the ignored nested element is silent while the other mismatch is reported
+				if !mt.failed || mt.fatal {
+					t.Fatalf("expected a nonfatal mismatch, got: %s", mt.message)
+				}
+
+				assertDiffTokens(t, mt.message,
+					[]string{"exp10", "act10"},
+					[]string{"exp01", "act01"},
+					[]string{"exp01"},
+				)
+			})
+
+			t.Run("silences present ignored index when expected array is longer than actual", func(t *testing.T) {
+				t.Parallel()
+
+				// given: a longer expected array whose ignored index 0 differs and index 2 is absent in actual
+				expectedFile := writeComparisonExpected(t, "expected"+format.ext,
+					format.itemsThree("exp0", "same1", "exp2"))
+				mt := &mockT{}
+
+				// when: asserting against the shorter actual array with IgnoreFields on index 0
+				format.assert(mt, expectedFile, format.items("act0", "same1"),
+					testastic.IgnoreFields("$.items[0]"))
+
+				// then: index 0 has no diff noise and the missing trailing element is reported
+				if !mt.failed || mt.fatal {
+					t.Fatalf("expected a nonfatal mismatch, got: %s", mt.message)
+				}
+
+				assertDiffTokens(t, mt.message,
+					[]string{"exp2"},
+					[]string{"exp0", "act0"},
+					[]string{"exp0"},
+				)
+			})
+
+			t.Run("preserves missing expected element when ignored index is absent in actual", func(t *testing.T) {
+				t.Parallel()
+
+				// given: a longer expected array whose absent index 1 is listed in IgnoreFields
+				expectedFile := writeComparisonExpected(t, "expected"+format.ext, format.items("same0", "exp1"))
+				mt := &mockT{}
+
+				// when: asserting against the shorter actual array
+				format.assert(mt, expectedFile, format.itemsOne("same0"), testastic.IgnoreFields("$.items[1]"))
+
+				// then: the assertion still fails and reports the missing expected element instead of null
+				if !mt.failed || mt.fatal {
+					t.Fatalf("expected a nonfatal length mismatch, got: %s", mt.message)
+				}
+
+				assertDiffTokens(t, mt.message,
+					[]string{"exp1"},
+					nil,
+					[]string{"null"},
+				)
+			})
+
+			t.Run("omits ignored element in unordered array when another field fails", func(t *testing.T) {
+				t.Parallel()
+
+				// given: an unordered array with an ignored index 0 and a separate failing field
+				expectedFile := writeComparisonExpected(t, "expected"+format.ext,
+					format.unordered("exp0", "keep", "expected-status"))
+				mt := &mockT{}
+
+				// when: asserting with IgnoreArrayOrder and IgnoreFields on index 0
+				format.assert(mt, expectedFile, format.unordered("keep", "act0", "actual-status"),
+					testastic.IgnoreArrayOrder(),
+					testastic.IgnoreFields("$.items[0]"),
+				)
+
+				// then: the unordered array has no diff noise while the failing status is reported
+				if !mt.failed || mt.fatal {
+					t.Fatalf("expected a nonfatal status mismatch, got: %s", mt.message)
+				}
+
+				assertDiffTokens(t, mt.message,
+					[]string{"expected-status", "actual-status"},
+					[]string{"exp0", "act0", "keep"},
+					[]string{"exp0"},
+				)
+			})
+
+			t.Run("omits ignored nested element inside unmatched unordered array element", func(t *testing.T) {
+				t.Parallel()
+
+				// given: an unordered outer array whose unmatched element contains an ignored inner index
+				expectedFile := writeComparisonExpected(t, "expected"+format.ext,
+					format.matrix("keep01", "exp10"))
+				mt := &mockT{}
+
+				// when: asserting with IgnoreArrayOrderAt on the outer array and IgnoreFields on the inner index
+				format.assert(mt, expectedFile,
+					format.unorderedMatrix("act10", "act11", "keep01"),
+					testastic.IgnoreArrayOrderAt("$.matrix"),
+					testastic.IgnoreFields("$.matrix[1][0]"),
+				)
+
+				// then: the ignored inner index has no diff noise while the non-ignored difference is reported
+				if !mt.failed || mt.fatal {
+					t.Fatalf("expected a nonfatal mismatch, got: %s", mt.message)
+				}
+
+				assertDiffTokens(t, mt.message,
+					[]string{"keep11", "act11"},
+					[]string{"exp10", "act10"},
+					[]string{"exp10"},
+				)
+			})
+
+			t.Run("keeps pass verdict unchanged when only ignored array paths differ", func(t *testing.T) {
+				t.Parallel()
+
+				// given: expected and actual documents differing only at ignored array element paths
+				expectedFile := writeComparisonExpected(t, "expected"+format.ext, format.passCase("exp0", "exp01"))
+				mt := &mockT{}
+
+				// when: asserting with IgnoreFields on those exact array paths
+				format.assert(mt, expectedFile, format.passCase("act0", "act01"),
+					testastic.IgnoreFields("$.items[0]", "$.matrix[0][1]"),
+				)
+
+				// then: the assertion passes without error
+				if mt.failed {
+					t.Errorf("expected assertion to pass, got: %s", mt.message)
+				}
+			})
+		})
+	}
+
+	t.Run("YAML multi-document stream applies document-root-relative array path per document", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a two-document YAML stream where index 0 differs in both docs and doc 2 fails at index 1
+		expectedFile := writeComparisonExpected(t, "expected.yaml",
+			"items:\n  - exp0-doc0\n  - same-doc0\n---\nitems:\n  - exp0-doc1\n  - exp1-doc1\n")
+		mt := &mockT{}
+
+		// when: asserting with a document-root-relative array path in IgnoreFields
+		testastic.AssertYAML(mt, expectedFile,
+			"items:\n  - act0-doc0\n  - same-doc0\n---\nitems:\n  - act0-doc1\n  - act1-doc1\n",
+			testastic.IgnoreFields("$.items[0]"),
+		)
+
+		// then: index 0 is silenced in both documents while doc 2 index 1 is reported
+		if !mt.failed || mt.fatal {
+			t.Fatalf("expected a nonfatal mismatch in document 2, got: %s", mt.message)
+		}
+
+		assertDiffTokens(t, mt.message,
+			[]string{"exp1-doc1", "act1-doc1"},
+			[]string{"exp0-doc0", "act0-doc0", "exp0-doc1", "act0-doc1"},
+			[]string{"exp0-doc0", "exp0-doc1"},
+		)
+	})
+
+	t.Run("YAML multi-document stream silences present ignored root document while reporting missing document",
+		func(t *testing.T) {
+			t.Parallel()
+
+			// given: a two-document YAML stream where doc 0 differs and doc 1 is missing in actual
+			expectedFile := writeComparisonExpected(t, "expected.yaml",
+				"name: exp-first\n---\nname: missing-second\n")
+			mt := &mockT{}
+
+			// when: asserting with IgnoreFields targeting the document root
+			testastic.AssertYAML(mt, expectedFile, "name: act-first\n", testastic.IgnoreFields("$"))
+
+			// then: doc 0 produces no diff changes while the missing second document is reported
+			if !mt.failed || mt.fatal {
+				t.Fatalf("expected a nonfatal missing-document mismatch, got: %s", mt.message)
+			}
+
+			assertDiffTokens(t, mt.message,
+				[]string{"missing-second"},
+				[]string{"exp-first", "act-first"},
+				[]string{"exp-first"},
+			)
+		})
+}

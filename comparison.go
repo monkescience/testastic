@@ -64,6 +64,10 @@ func (c treeComparison) diagnostic() treeDiagnostic {
 }
 
 func diagnosticExpected(expected, actual any, exists bool, path string, cfg *config, trace comparisonTrace) any {
+	if exists && cfg.isExactPathIgnored(path) {
+		return diagnosticActual(actual, path, cfg)
+	}
+
 	if m, ok := expected.(Matcher); ok {
 		if !exists {
 			return m.String()
