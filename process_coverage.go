@@ -13,6 +13,18 @@ import (
 	"time"
 )
 
+type covdataBatchLimits struct {
+	maxDirs  int
+	maxBytes int
+}
+
+const (
+	covdataDirPerm       = 0o750
+	covdataTimeout       = 30 * time.Second
+	maxCovdataBatchDirs  = 128
+	maxCovdataInputBytes = 8 * 1024
+)
+
 // sharedCoverDir is the package-level shared coverage directory, set by
 // [CollectSubprocessCoverage]. When set, all subprocesses started without
 // [WithCoverDir] write their coverage data here instead of a per-test
@@ -21,6 +33,9 @@ import (
 var (
 	sharedCoverDirMu sync.RWMutex
 	sharedCoverDir   string
+
+	// errCovdataFailed is returned when `go tool covdata` fails.
+	errCovdataFailed = errors.New("go tool covdata failed")
 )
 
 func setSharedCoverDir(dir string) {
@@ -35,9 +50,6 @@ func getSharedCoverDir() string {
 
 	return sharedCoverDir
 }
-
-// errCovdataFailed is returned when `go tool covdata textfmt` fails.
-var errCovdataFailed = errors.New("go tool covdata textfmt failed")
 
 // CollectSubprocessCoverage runs all tests via m.Run and collects coverage data
 // from subprocesses started with [Binary.Run], [Binary.RunWithOptions], or
@@ -112,6 +124,13 @@ func collectSubprocessCoverage(run func() int, outputPath string) int {
 // hold coverage files directly or one subdir per subprocess run, both
 // layouts are aggregated.
 func convertProcessCoverage(coverDir string, outputPath string) error {
+	return convertProcessCoverageWithLimits(coverDir, outputPath, covdataBatchLimits{
+		maxDirs:  maxCovdataBatchDirs,
+		maxBytes: maxCovdataInputBytes,
+	})
+}
+
+func convertProcessCoverageWithLimits(coverDir string, outputPath string, limits covdataBatchLimits) error {
 	inputDirs, err := collectCoverInputDirs(coverDir)
 	if err != nil {
 		return err
@@ -121,35 +140,187 @@ func convertProcessCoverage(coverDir string, outputPath string) error {
 		return nil
 	}
 
-	const dirPerm = 0o750
+	absOutputPath, err := filepath.Abs(outputPath)
+	if err != nil {
+		return fmt.Errorf("failed to resolve output path: %w", err)
+	}
 
-	err = os.MkdirAll(filepath.Dir(outputPath), dirPerm)
+	err = os.MkdirAll(filepath.Dir(absOutputPath), covdataDirPerm)
 	if err != nil {
 		return fmt.Errorf("failed to create output directory: %w", err)
 	}
 
-	const covdataTimeout = 30 * time.Second
+	if !fitsInSingleBatch(inputDirs, limits) {
+		var cleanup func()
 
+		inputDirs, cleanup, err = mergeCoverInputDirs(coverDir, inputDirs, limits)
+		if err != nil {
+			return err
+		}
+
+		defer cleanup()
+	}
+
+	return runCovdata(coverDir, "textfmt", "-i="+strings.Join(inputDirs, ","), "-o="+absOutputPath)
+}
+
+func mergeCoverInputDirs(
+	coverDir string,
+	inputDirs []string,
+	limits covdataBatchLimits,
+) ([]string, func(), error) {
+	mergeRootAbs, err := os.MkdirTemp(coverDir, "merge-*")
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to create merge temp directory: %w", err)
+	}
+
+	cleanup := func() {
+		_ = os.RemoveAll(mergeRootAbs)
+	}
+
+	mergeRootRel := filepath.Base(mergeRootAbs)
+	current := inputDirs
+
+	for pass := 0; !fitsInSingleBatch(current, limits); pass++ {
+		next, progressed, mergeErr := runCoverMergePass(coverDir, mergeRootRel, pass, current, limits)
+		if mergeErr != nil {
+			cleanup()
+
+			return nil, nil, mergeErr
+		}
+
+		if !progressed {
+			break
+		}
+
+		current = next
+	}
+
+	return current, cleanup, nil
+}
+
+func runCoverMergePass(
+	coverDir string,
+	mergeRootRel string,
+	pass int,
+	inputDirs []string,
+	limits covdataBatchLimits,
+) ([]string, bool, error) {
+	batches := partitionCoverBatches(inputDirs, limits)
+	next := make([]string, 0, len(batches))
+	mergedAny := false
+
+	for i, batch := range batches {
+		if len(batch) == 1 {
+			next = append(next, batch[0])
+
+			continue
+		}
+
+		batchRel := filepath.Join(mergeRootRel, fmt.Sprintf("p%d-b%d", pass, i))
+
+		err := os.Mkdir(filepath.Join(coverDir, batchRel), covdataDirPerm)
+		if err != nil {
+			return nil, false, fmt.Errorf("failed to create merge batch directory: %w", err)
+		}
+
+		err = runCovdata(coverDir, "merge", "-i="+strings.Join(batch, ","), "-o="+batchRel)
+		if err != nil {
+			return nil, false, err
+		}
+
+		mergedAny = true
+
+		next = append(next, batchRel)
+	}
+
+	return next, mergedAny, nil
+}
+
+func fitsInSingleBatch(dirs []string, limits covdataBatchLimits) bool {
+	if len(dirs) <= 1 {
+		return true
+	}
+
+	if len(dirs) > limits.maxDirs {
+		return false
+	}
+
+	return joinedInputBytes(dirs) <= limits.maxBytes
+}
+
+func joinedInputBytes(dirs []string) int {
+	if len(dirs) == 0 {
+		return 0
+	}
+
+	total := len(dirs) - 1
+	for _, dir := range dirs {
+		total += len(dir)
+	}
+
+	return total
+}
+
+func partitionCoverBatches(dirs []string, limits covdataBatchLimits) [][]string {
+	var (
+		batches    [][]string
+		batch      []string
+		batchBytes int
+	)
+
+	for _, dir := range dirs {
+		if len(batch) == 0 {
+			batch = []string{dir}
+			batchBytes = len(dir)
+
+			continue
+		}
+
+		nextBytes := batchBytes + 1 + len(dir)
+		if len(batch) >= limits.maxDirs || nextBytes > limits.maxBytes {
+			batches = append(batches, batch)
+			batch = []string{dir}
+			batchBytes = len(dir)
+
+			continue
+		}
+
+		batch = append(batch, dir)
+		batchBytes = nextBytes
+	}
+
+	if len(batch) > 0 {
+		batches = append(batches, batch)
+	}
+
+	return batches
+}
+
+func runCovdata(coverDir string, subcmd string, args ...string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), covdataTimeout)
 	defer cancel()
 
-	//nolint:gosec // paths from test config
-	cmd := exec.CommandContext(ctx,
-		"go", "tool", "covdata", "textfmt",
-		"-i="+strings.Join(inputDirs, ","), "-o="+outputPath,
-	)
+	baseArgs := []string{"tool", "covdata", subcmd}
+	cmdArgs := make([]string, 0, len(baseArgs)+len(args))
+	cmdArgs = append(cmdArgs, baseArgs...)
+	cmdArgs = append(cmdArgs, args...)
+
+	//nolint:gosec // args are constructed from internal coverage paths
+	cmd := exec.CommandContext(ctx, "go", cmdArgs...)
+	cmd.Dir = coverDir
 
 	output, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("convert coverage data, output %q: %w", output, errCovdataFailed)
+		return fmt.Errorf("convert coverage data (%s), output %q: %w", subcmd, output, errCovdataFailed)
 	}
 
 	return nil
 }
 
-// collectCoverInputDirs returns the input directories for `go tool covdata`.
-// Per-run subdirs each count as one input, a flat coverDir with files counts
-// as a single input.
+// collectCoverInputDirs returns relative input directories under coverDir for
+// `go tool covdata` invoked with cmd.Dir set to coverDir. Per-run subdirs each
+// count as one relative entry, and a flat coverDir with files returns ".".
 func collectCoverInputDirs(coverDir string) ([]string, error) {
 	entries, err := os.ReadDir(coverDir)
 	if err != nil {
@@ -166,7 +337,7 @@ func collectCoverInputDirs(coverDir string) ([]string, error) {
 		if entry.IsDir() {
 			hasSubdir = true
 
-			subdirs = append(subdirs, filepath.Join(coverDir, entry.Name()))
+			subdirs = append(subdirs, entry.Name())
 
 			continue
 		}
@@ -177,14 +348,14 @@ func collectCoverInputDirs(coverDir string) ([]string, error) {
 	if hasSubdir && !hasFiles {
 		nonEmpty := subdirs[:0]
 
-		for _, dir := range subdirs {
-			subEntries, readErr := os.ReadDir(dir)
+		for _, name := range subdirs {
+			subEntries, readErr := os.ReadDir(filepath.Join(coverDir, name))
 			if readErr != nil {
 				return nil, fmt.Errorf("failed to read coverage subdir: %w", readErr)
 			}
 
 			if len(subEntries) > 0 {
-				nonEmpty = append(nonEmpty, dir)
+				nonEmpty = append(nonEmpty, name)
 			}
 		}
 
@@ -192,7 +363,7 @@ func collectCoverInputDirs(coverDir string) ([]string, error) {
 	}
 
 	if hasFiles {
-		return []string{coverDir}, nil
+		return []string{"."}, nil
 	}
 
 	return nil, nil
