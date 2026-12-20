@@ -435,6 +435,44 @@ func escapeHTMLText(text string, raw bool) string {
 	return html.EscapeString(text)
 }
 
+func writeHTMLAttribute(sb *strings.Builder, name string, val any, preserveOriginal bool) {
+	rendered := renderHTMLValue(val, false, preserveOriginal)
+
+	sb.WriteString(" ")
+	sb.WriteString(name)
+	sb.WriteString("=")
+
+	if !strings.ContainsRune(rendered, '"') {
+		sb.WriteString(`"`)
+		sb.WriteString(rendered)
+		sb.WriteString(`"`)
+
+		return
+	}
+
+	sb.WriteString("'")
+	sb.WriteString(renderSingleQuotedHTMLAttrValue(val, rendered))
+	sb.WriteString("'")
+}
+
+func renderSingleQuotedHTMLAttrValue(val any, rendered string) string {
+	if emb, ok := val.(*embeddedMatcher); ok {
+		var sb strings.Builder
+
+		for _, seg := range emb.segments {
+			if seg.matcher == nil {
+				sb.WriteString(html.EscapeString(seg.literal))
+			} else {
+				sb.WriteString(encodeSingleQuotedHTMLMatcher(seg.original))
+			}
+		}
+
+		return sb.String()
+	}
+
+	return encodeSingleQuotedHTMLMatcher(rendered)
+}
+
 // renderPrettyHTML renders an htmlNode tree as formatted HTML string for diffs.
 func renderPrettyHTML(node *htmlNode, indent int) string {
 	return renderPrettyHTMLWithMode(node, indent, false)
@@ -487,13 +525,7 @@ func renderPrettyHTMLWithMode(node *htmlNode, indent int, preserveOriginal bool)
 			sort.Strings(attrs)
 
 			for _, name := range attrs {
-				val := node.Attributes[name]
-
-				sb.WriteString(" ")
-				sb.WriteString(name)
-				sb.WriteString("=\"")
-				sb.WriteString(renderHTMLValue(val, false, preserveOriginal))
-				sb.WriteString("\"")
+				writeHTMLAttribute(&sb, name, node.Attributes[name], preserveOriginal)
 			}
 		}
 

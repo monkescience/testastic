@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -33,10 +35,29 @@ type expectedHTML struct {
 	Raw  string
 }
 
-const htmlMatcherPlaceholderPrefix = "__TESTASTIC_HTML_MATCHER_"
+const (
+	htmlMatcherPlaceholderPrefix = "__TESTASTIC_HTML_MATCHER_"
+	htmlMatcherProbePrefix       = "__TESTASTIC_HTML_PROBE_"
+	htmlEncodedApostrophe        = "&#39;"
+	htmlEncodedApostropheSuffix  = "#39;"
+	htmlNamespaceSVG             = "svg"
+	htmlNamespaceMath            = "math"
 
-// htmlDocumentTag is the synthetic tag for the document root node.
-const htmlDocumentTag = "#document"
+	// htmlDocumentTag is the synthetic tag for the document root node.
+	htmlDocumentTag = "#document"
+)
+
+var (
+	htmlEncodedApostropheRunRe = regexp.MustCompile(`&(?:amp;)*#39;`)
+	htmlEscapedApostropheRunRe = regexp.MustCompile(`&amp;((?:amp;)*#39;)`)
+)
+
+type htmlForeignFrame struct {
+	namespace string
+	tag       string
+	htmlInt   bool
+	mathText  bool
+}
 
 type htmlMatcherPreparer struct{}
 
@@ -48,18 +69,373 @@ func (htmlMatcherPreparer) prepare(source string, opts matcherCompileOptions) (p
 
 	openDelim, closeDelim := opts.delimiters()
 
+	sites := matcherSourceSites(
+		source,
+		matcherSourceRules{openDelim: openDelim, closeDelim: closeDelim},
+		rawMatcherPlaceholder,
+	)
+	decodeSingleQuotedHTMLAttributeSites(source, sites, openDelim, closeDelim)
+
 	return preparedMatcherSource{
-		source: source,
-		sites: matcherSourceSites(
-			source,
-			matcherSourceRules{openDelim: openDelim, closeDelim: closeDelim},
-			rawMatcherPlaceholder,
-		),
+		source:           source,
+		sites:            sites,
 		placeholder:      htmlMatcherPlaceholderPrefix,
 		collides:         func(candidate string) bool { return containsHTMLValue(values, candidate) },
 		embedded:         true,
 		trimWholeMatcher: true,
 	}, nil
+}
+
+func encodeSingleQuotedHTMLMatcher(text string) string {
+	escaped := htmlEncodedApostropheRunRe.ReplaceAllStringFunc(text, func(match string) string {
+		return "&amp;" + match[1:]
+	})
+
+	return strings.ReplaceAll(escaped, "'", htmlEncodedApostrophe)
+}
+
+func decodeSingleQuotedHTMLMatcher(text string) string {
+	decoded := strings.ReplaceAll(text, htmlEncodedApostrophe, "'")
+
+	return htmlEscapedApostropheRunRe.ReplaceAllString(decoded, "&$1")
+}
+
+func decodeSingleQuotedHTMLAttributeSites(
+	source string, sites []matcherSourceSite, openDelim, closeDelim string,
+) {
+	if !anyHTMLSiteContains(sites, htmlEncodedApostropheSuffix) {
+		return
+	}
+
+	probed, probes := buildHTMLMatcherProbeSource(source, sites)
+	singleQuoted := classifySingleQuotedHTMLAttributeProbes(probed, probes)
+
+	for index := range sites {
+		if !singleQuoted[probes[index]] {
+			continue
+		}
+
+		rawOriginal := sites[index].original
+		rawBody := rawOriginal[len(openDelim) : len(rawOriginal)-len(closeDelim)]
+		decodedBody := decodeSingleQuotedHTMLMatcher(rawBody)
+		sites[index].original = openDelim + decodedBody + closeDelim
+		sites[index].expression = strings.Trim(decodedBody, " \t")
+	}
+}
+
+func anyHTMLSiteContains(sites []matcherSourceSite, substr string) bool {
+	for _, site := range sites {
+		if strings.Contains(site.original, substr) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func buildHTMLMatcherProbeSource(source string, sites []matcherSourceSite) (string, []string) {
+	probes := make([]string, len(sites))
+	nextProbe := 0
+
+	var probed strings.Builder
+
+	lastEnd := 0
+
+	for index, site := range sites {
+		probe, next := allocateMatcherPlaceholder(htmlMatcherProbePrefix, nextProbe, func(candidate string) bool {
+			return strings.Contains(source, candidate)
+		})
+		nextProbe = next
+		probes[index] = probe
+
+		probed.WriteString(source[lastEnd:site.start])
+		probed.WriteString(probe)
+
+		lastEnd = site.end
+	}
+
+	probed.WriteString(source[lastEnd:])
+
+	return probed.String(), probes
+}
+
+func classifySingleQuotedHTMLAttributeProbes(probed string, probes []string) map[string]bool {
+	singleQuoted := make(map[string]bool, len(probes))
+	tokenizer := html.NewTokenizer(strings.NewReader(probed))
+
+	var stack []htmlForeignFrame
+
+	for {
+		tokenizer.AllowCDATA(len(stack) > 0 && stack[len(stack)-1].namespace != "")
+
+		tt := tokenizer.Next()
+		if tt == html.ErrorToken {
+			return singleQuoted
+		}
+
+		switch tt { //nolint:exhaustive // Only tag tokens carry attributes or update foreign-content scope.
+		case html.StartTagToken, html.SelfClosingTagToken:
+			raw := string(tokenizer.Raw())
+			tok := tokenizer.Token()
+
+			scanSingleQuotedHTMLAttributeProbes(raw, probes, singleQuoted)
+
+			stack = advanceHTMLForeignStackStart(stack, tt, tok, tokenizer)
+		case html.EndTagToken:
+			tok := tokenizer.Token()
+			stack = advanceHTMLForeignStackEnd(stack, tok.Data)
+		}
+	}
+}
+
+func advanceHTMLForeignStackStart(
+	stack []htmlForeignFrame, tt html.TokenType, tok html.Token, tokenizer *html.Tokenizer,
+) []htmlForeignFrame {
+	if isInForeignContentForStartTag(stack, tok.Data) {
+		if !isHTMLForeignBreakout(tok) {
+			tokenizer.NextIsNotRawText()
+
+			if tt == html.StartTagToken {
+				ns := stack[len(stack)-1].namespace
+				stack = append(stack, htmlForeignFrame{
+					namespace: ns,
+					tag:       tok.Data,
+					htmlInt:   isForeignHTMLIntegrationPoint(ns, tok),
+					mathText:  isMathMLTextIntegrationPoint(ns, tok.Data),
+				})
+			}
+
+			return stack
+		}
+
+		stack = popForeignBreakoutScope(stack)
+	}
+
+	if tt != html.StartTagToken {
+		return stack
+	}
+
+	if tok.Data == htmlNamespaceSVG || tok.Data == htmlNamespaceMath {
+		return append(stack, htmlForeignFrame{namespace: tok.Data, tag: tok.Data})
+	}
+
+	if len(stack) > 0 && !isVoidElement(tok.Data) {
+		return append(stack, htmlForeignFrame{tag: tok.Data})
+	}
+
+	return stack
+}
+
+func advanceHTMLForeignStackEnd(stack []htmlForeignFrame, tag string) []htmlForeignFrame {
+	for i, frame := range slices.Backward(stack) {
+		if strings.EqualFold(frame.tag, tag) {
+			return stack[:i]
+		}
+	}
+
+	return stack
+}
+
+func isInForeignContentForStartTag(stack []htmlForeignFrame, tag string) bool {
+	if len(stack) == 0 {
+		return false
+	}
+
+	top := stack[len(stack)-1]
+	if top.namespace == "" || top.htmlInt {
+		return false
+	}
+
+	if top.mathText && tag != "mglyph" && tag != "malignmark" {
+		return false
+	}
+
+	if top.namespace == htmlNamespaceMath && top.tag == "annotation-xml" && tag == htmlNamespaceSVG {
+		return false
+	}
+
+	return true
+}
+
+func popForeignBreakoutScope(stack []htmlForeignFrame) []htmlForeignFrame {
+	for i, frame := range slices.Backward(stack) {
+		if frame.namespace == "" || frame.htmlInt || frame.mathText {
+			return stack[:i+1]
+		}
+	}
+
+	return stack[:0]
+}
+
+func isForeignHTMLIntegrationPoint(namespace string, tok html.Token) bool {
+	switch namespace {
+	case htmlNamespaceSVG:
+		switch tok.Data {
+		case "desc", "foreignobject", "title":
+			return true
+		}
+	case htmlNamespaceMath:
+		if tok.Data != "annotation-xml" {
+			return false
+		}
+
+		for _, attr := range tok.Attr {
+			if attr.Key == "encoding" &&
+				(strings.EqualFold(attr.Val, "text/html") ||
+					strings.EqualFold(attr.Val, "application/xhtml+xml")) {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+func isMathMLTextIntegrationPoint(namespace, tag string) bool {
+	if namespace != htmlNamespaceMath {
+		return false
+	}
+
+	switch tag {
+	case "mi", "mo", "mn", "ms", "mtext":
+		return true
+	default:
+		return false
+	}
+}
+
+func isHTMLForeignBreakout(tok html.Token) bool {
+	if tok.Data == "font" {
+		for _, attr := range tok.Attr {
+			if attr.Key == "color" || attr.Key == "face" || attr.Key == "size" {
+				return true
+			}
+		}
+
+		return false
+	}
+
+	switch tok.Data {
+	case "b", "big", "blockquote", "body", "br", "center", "code", "dd", "div", "dl", "dt",
+		"em", "embed", "h1", "h2", "h3", "h4", "h5", "h6", "head", "hr", "i", "img", "li",
+		"listing", "menu", "meta", "nobr", "ol", "p", "pre", "ruby", "s", "small", "span",
+		"strong", "strike", "sub", "sup", "table", "tt", "u", "ul", "var":
+		return true
+	default:
+		return false
+	}
+}
+
+func scanSingleQuotedHTMLAttributeProbes(raw string, probes []string, singleQuoted map[string]bool) {
+	index := skipHTMLTagName(raw)
+
+	for index < len(raw) {
+		index = skipHTMLAttrSeparators(raw, index)
+		if index >= len(raw) || raw[index] == '>' {
+			return
+		}
+
+		index = skipHTMLAttrName(raw, index)
+		index = skipHTMLSpaces(raw, index)
+
+		if index >= len(raw) || raw[index] != '=' {
+			continue
+		}
+
+		index = skipHTMLSpaces(raw, index+1)
+		if index >= len(raw) {
+			return
+		}
+
+		quote := raw[index]
+		if quote != '\'' && quote != '"' {
+			index = skipUnquotedHTMLAttrValue(raw, index)
+
+			continue
+		}
+
+		val, nextIndex := readQuotedHTMLAttrValue(raw, index, quote)
+		if quote == '\'' {
+			markContainedHTMLProbes(val, probes, singleQuoted)
+		}
+
+		index = nextIndex
+	}
+}
+
+func skipHTMLTagName(raw string) int {
+	index := 1
+	for index < len(raw) && !isHTMLAttrSpace(raw[index]) && raw[index] != '/' && raw[index] != '>' {
+		index++
+	}
+
+	return index
+}
+
+func skipHTMLAttrSeparators(raw string, index int) int {
+	for index < len(raw) && (isHTMLAttrSpace(raw[index]) || raw[index] == '/') {
+		index++
+	}
+
+	return index
+}
+
+func skipHTMLSpaces(raw string, index int) int {
+	for index < len(raw) && isHTMLAttrSpace(raw[index]) {
+		index++
+	}
+
+	return index
+}
+
+func skipHTMLAttrName(raw string, index int) int {
+	nameStart := index
+
+	for index < len(raw) && !isHTMLAttrSpace(raw[index]) && raw[index] != '/' && raw[index] != '>' {
+		if raw[index] == '=' && index > nameStart {
+			break
+		}
+
+		index++
+	}
+
+	return index
+}
+
+func skipUnquotedHTMLAttrValue(raw string, index int) int {
+	for index < len(raw) && !isHTMLAttrSpace(raw[index]) && raw[index] != '>' {
+		index++
+	}
+
+	return index
+}
+
+func readQuotedHTMLAttrValue(raw string, quoteIndex int, quote byte) (string, int) {
+	valStart := quoteIndex + 1
+	index := valStart
+
+	for index < len(raw) && raw[index] != quote {
+		index++
+	}
+
+	val := raw[valStart:index]
+	if index < len(raw) {
+		index++
+	}
+
+	return val, index
+}
+
+func markContainedHTMLProbes(val string, probes []string, matched map[string]bool) {
+	for _, probe := range probes {
+		if strings.Contains(val, probe) {
+			matched[probe] = true
+		}
+	}
+}
+
+func isHTMLAttrSpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\f' || b == '\r'
 }
 
 // parseExpectedHTMLFile reads and parses an expected HTML file, replacing template expressions with matchers.

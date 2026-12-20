@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/monkescience/testastic"
+	"golang.org/x/net/html"
 )
 
 type htmlStringer string
@@ -1334,7 +1335,7 @@ func TestAssertHTML_UpdatePreservesMatchers(t *testing.T) {
 		updated := string(content)
 		for _, want := range []string{
 			`id="user-{{anyUUID}}"`,
-			`status="{{oneOf "pending" "active"}}"`,
+			`status='{{oneOf "pending" "active"}}'`,
 			`<!-- built {{anyDateTime}} -->`,
 			`<p>Tom &amp; {{anyString}}</p>`,
 			`<span>new</span>`,
@@ -2454,6 +2455,601 @@ func TestAssertHTML_NamespacedAttributes(t *testing.T) {
 
 		if !mtIgnoreLangAtCatchXMLLang.failed {
 			t.Error("expected IgnoreAttributeAt(...@lang) to still catch xml:lang change")
+		}
+	})
+}
+
+func parseRawHTMLDivAttrs(t *testing.T, markup string) []html.Attribute {
+	t.Helper()
+
+	doc, err := html.Parse(strings.NewReader(markup))
+	if err != nil {
+		t.Fatalf("parse raw HTML: %v", err)
+	}
+
+	var find func(*html.Node) []html.Attribute
+
+	find = func(node *html.Node) []html.Attribute {
+		if node.Type == html.ElementNode && node.Data == "div" {
+			return node.Attr
+		}
+
+		for child := node.FirstChild; child != nil; child = child.NextSibling {
+			if attrs := find(child); attrs != nil {
+				return attrs
+			}
+		}
+
+		return nil
+	}
+
+	attrs := find(doc)
+	if attrs == nil {
+		t.Fatalf("tag <div> not found in:\n%s", markup)
+	}
+
+	return attrs
+}
+
+func TestAssertHTML_UpdateAttributeMatcherQuoting(t *testing.T) {
+	t.Parallel()
+
+	t.Run("whole attribute oneOf matcher uses single quotes and round-trips", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an expected HTML file with a single-quoted attribute containing a double-quoted oneOf matcher
+		expectedFile := writeHTMLExpected(t, `<div data-status='{{oneOf "pending" "active"}}'>old</div>`)
+		actual := `<div data-status="active">new</div>`
+		mt := &mockT{}
+
+		// when: updating the expected HTML file
+		testastic.AssertHTML(mt, expectedFile, actual, testastic.Update())
+
+		// then: the updated file wraps the attribute in single quotes, parses as valid HTML, and round-trips
+		if mt.failed {
+			t.Fatalf("update failed: %s", mt.message)
+		}
+
+		content, err := os.ReadFile(expectedFile)
+		if err != nil {
+			t.Fatalf("read updated file: %v", err)
+		}
+
+		updated := string(content)
+		if !strings.Contains(updated, `<div data-status='{{oneOf "pending" "active"}}'>new</div>`) {
+			t.Errorf("expected single-quoted oneOf attribute in updated HTML, got:\n%s", updated)
+		}
+
+		attrs := parseRawHTMLDivAttrs(t, updated)
+		if len(attrs) != 1 || attrs[0].Key != "data-status" || attrs[0].Val != `{{oneOf "pending" "active"}}` {
+			t.Errorf("expected single valid data-status attribute from raw HTML parse, got %+v", attrs)
+		}
+
+		verifySame := &mockT{}
+		testastic.AssertHTML(verifySame, expectedFile, actual)
+
+		if verifySame.failed {
+			t.Errorf("follow-up with same actual failed: %s", verifySame.message)
+		}
+
+		verifyOther := &mockT{}
+		testastic.AssertHTML(verifyOther, expectedFile, `<div data-status="pending">new</div>`)
+
+		if verifyOther.failed {
+			t.Errorf("follow-up with alternative oneOf value failed: %s", verifyOther.message)
+		}
+
+		verifyMismatch := &mockT{}
+		testastic.AssertHTML(verifyMismatch, expectedFile, `<div data-status="archived">new</div>`)
+
+		if !verifyMismatch.failed {
+			t.Error("expected follow-up with non-matching oneOf value to fail")
+		}
+	})
+
+	t.Run("whole attribute double-quoted regex matcher uses single quotes and round-trips", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an expected HTML file with a double-quoted regex matcher inside a single-quoted attribute
+		expectedFile := writeHTMLExpected(t, `<div data-pattern='{{regex "^foo$"}}'>old</div>`)
+		actual := `<div data-pattern="foo">new</div>`
+		mt := &mockT{}
+
+		// when: updating the expected HTML file
+		testastic.AssertHTML(mt, expectedFile, actual, testastic.Update())
+
+		// then: the updated file wraps the attribute in single quotes, parses cleanly, and round-trips
+		if mt.failed {
+			t.Fatalf("update failed: %s", mt.message)
+		}
+
+		content, err := os.ReadFile(expectedFile)
+		if err != nil {
+			t.Fatalf("read updated file: %v", err)
+		}
+
+		updated := string(content)
+		if !strings.Contains(updated, `<div data-pattern='{{regex "^foo$"}}'>new</div>`) {
+			t.Errorf("expected single-quoted regex attribute in updated HTML, got:\n%s", updated)
+		}
+
+		attrs := parseRawHTMLDivAttrs(t, updated)
+		if len(attrs) != 1 || attrs[0].Key != "data-pattern" || attrs[0].Val != `{{regex "^foo$"}}` {
+			t.Errorf("expected single valid data-pattern attribute from raw HTML parse, got %+v", attrs)
+		}
+
+		verifyPass := &mockT{}
+		testastic.AssertHTML(verifyPass, expectedFile, actual)
+
+		if verifyPass.failed {
+			t.Errorf("follow-up assertion failed: %s", verifyPass.message)
+		}
+
+		verifyFail := &mockT{}
+		testastic.AssertHTML(verifyFail, expectedFile, `<div data-pattern="bar">new</div>`)
+
+		if !verifyFail.failed {
+			t.Error("expected follow-up with non-matching regex value to fail")
+		}
+	})
+
+	t.Run("embedded attribute oneOf matcher uses single quotes and round-trips", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an expected HTML file with an embedded double-quoted oneOf matcher in an attribute
+		expectedFile := writeHTMLExpected(t, `<div data-info='prefix-{{oneOf "a" "b"}}-suffix'>old</div>`)
+		actual := `<div data-info="prefix-a-suffix">new</div>`
+		mt := &mockT{}
+
+		// when: updating the expected HTML file
+		testastic.AssertHTML(mt, expectedFile, actual, testastic.Update())
+
+		// then: the updated file wraps the embedded matcher attribute in single quotes and round-trips
+		if mt.failed {
+			t.Fatalf("update failed: %s", mt.message)
+		}
+
+		content, err := os.ReadFile(expectedFile)
+		if err != nil {
+			t.Fatalf("read updated file: %v", err)
+		}
+
+		updated := string(content)
+		if !strings.Contains(updated, `<div data-info='prefix-{{oneOf "a" "b"}}-suffix'>new</div>`) {
+			t.Errorf("expected single-quoted embedded oneOf attribute in updated HTML, got:\n%s", updated)
+		}
+
+		attrs := parseRawHTMLDivAttrs(t, updated)
+		if len(attrs) != 1 || attrs[0].Key != "data-info" || attrs[0].Val != `prefix-{{oneOf "a" "b"}}-suffix` {
+			t.Errorf("expected single valid data-info attribute from raw HTML parse, got %+v", attrs)
+		}
+
+		verifySame := &mockT{}
+		testastic.AssertHTML(verifySame, expectedFile, actual)
+
+		if verifySame.failed {
+			t.Errorf("follow-up with same actual failed: %s", verifySame.message)
+		}
+
+		verifyOther := &mockT{}
+		testastic.AssertHTML(verifyOther, expectedFile, `<div data-info="prefix-b-suffix">new</div>`)
+
+		if verifyOther.failed {
+			t.Errorf("follow-up with alternative embedded oneOf value failed: %s", verifyOther.message)
+		}
+
+		verifyMismatch := &mockT{}
+		testastic.AssertHTML(verifyMismatch, expectedFile, `<div data-info="prefix-c-suffix">new</div>`)
+
+		if !verifyMismatch.failed {
+			t.Error("expected follow-up with non-matching embedded oneOf value to fail")
+		}
+	})
+
+	t.Run("plain attributes and matchers without double quotes keep double quotes", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected HTML mixing plain attributes, a quote-free matcher, and a double-quoted matcher
+		expectedFile := writeHTMLExpected(
+			t,
+			`<div class="card" data-id="{{anyUUID}}" data-status='{{oneOf "pending" "active"}}' title="a &quot; b">`+
+				`old</div>`,
+		)
+		actual := `<div class="card" data-id="550e8400-e29b-41d4-a716-446655440000" ` +
+			`data-status="active" title="a &quot; b">new</div>`
+		mt := &mockT{}
+
+		// when: updating the expected HTML file
+		testastic.AssertHTML(mt, expectedFile, actual, testastic.Update())
+
+		// then: non-matcher and quote-free matcher attributes keep double-quoted escaping while oneOf uses single quotes
+		if mt.failed {
+			t.Fatalf("update failed: %s", mt.message)
+		}
+
+		content, err := os.ReadFile(expectedFile)
+		if err != nil {
+			t.Fatalf("read updated file: %v", err)
+		}
+
+		updated := string(content)
+		for _, want := range []string{
+			`class="card"`,
+			`data-id="{{anyUUID}}"`,
+			`data-status='{{oneOf "pending" "active"}}'`,
+			`title="a &#34; b"`,
+		} {
+			if !strings.Contains(updated, want) {
+				t.Errorf("expected updated HTML to contain %q, got:\n%s", want, updated)
+			}
+		}
+
+		verify := &mockT{}
+		testastic.AssertHTML(verify, expectedFile, actual)
+
+		if verify.failed {
+			t.Errorf("follow-up assertion failed: %s", verify.message)
+		}
+	})
+
+	t.Run("whole attribute matcher with both double and single quotes produces valid HTML and round-trips",
+		func(t *testing.T) {
+			t.Parallel()
+
+			// given: expected HTML with matchers containing both double and single quotes in attributes
+			expectedFile := writeHTMLExpected(
+				t,
+				`<div data-label='{{oneOf "it's" "ok"}}' data-re="{{regex `+"`a\"b'c`"+`}}">old</div>`,
+			)
+			actual := `<div data-label="it's" data-re="a&quot;b'c">new</div>`
+			mt := &mockT{}
+
+			// when: updating the expected HTML file
+			testastic.AssertHTML(mt, expectedFile, actual, testastic.Update())
+
+			// then: updated HTML encodes literal apostrophes in single-quoted attributes and round-trips cleanly
+			if mt.failed {
+				t.Fatalf("update failed: %s", mt.message)
+			}
+
+			content, err := os.ReadFile(expectedFile)
+			if err != nil {
+				t.Fatalf("read updated file: %v", err)
+			}
+
+			updated := string(content)
+			wantTag := `<div data-label='{{oneOf "it&#39;s" "ok"}}' data-re='{{regex ` + "`a\"b&#39;c`" + `}}'>new</div>`
+
+			if !strings.Contains(updated, wantTag) {
+				t.Errorf("expected updated HTML to contain %q, got:\n%s", wantTag, updated)
+			}
+
+			attrs := parseRawHTMLDivAttrs(t, updated)
+			if len(attrs) != 2 ||
+				attrs[0].Key != "data-label" || attrs[0].Val != `{{oneOf "it's" "ok"}}` ||
+				attrs[1].Key != "data-re" || attrs[1].Val != "{{regex `a\"b'c`}}" {
+				t.Errorf("expected two valid attributes from raw HTML parse, got %+v", attrs)
+			}
+
+			verifySame := &mockT{}
+			testastic.AssertHTML(verifySame, expectedFile, actual)
+
+			if verifySame.failed {
+				t.Errorf("follow-up with same actual failed: %s", verifySame.message)
+			}
+
+			verifyOther := &mockT{}
+			testastic.AssertHTML(verifyOther, expectedFile, `<div data-label="ok" data-re="a&quot;b'c">new</div>`)
+
+			if verifyOther.failed {
+				t.Errorf("follow-up with alternative oneOf value failed: %s", verifyOther.message)
+			}
+
+			verifyMismatch := &mockT{}
+			testastic.AssertHTML(verifyMismatch, expectedFile, `<div data-label="other" data-re="a&quot;b'c">new</div>`)
+
+			if !verifyMismatch.failed {
+				t.Error("expected follow-up with non-matching value to fail")
+			}
+
+			// when: updating a second time against the already-updated golden file
+			mtSecond := &mockT{}
+			testastic.AssertHTML(mtSecond, expectedFile, `<div data-label="it's" data-re="a&quot;b'c">newer</div>`,
+				testastic.Update())
+
+			// then: repeated updates remain idempotent and keep valid quoting
+			if mtSecond.failed {
+				t.Fatalf("second update failed: %s", mtSecond.message)
+			}
+
+			secondContent, err := os.ReadFile(expectedFile)
+			if err != nil {
+				t.Fatalf("read second updated file: %v", err)
+			}
+
+			wantSecondTag := `<div data-label='{{oneOf "it&#39;s" "ok"}}' ` +
+				`data-re='{{regex ` + "`a\"b&#39;c`" + `}}'>newer</div>`
+
+			if !strings.Contains(string(secondContent), wantSecondTag) {
+				t.Errorf("expected second update to contain %q, got:\n%s", wantSecondTag, secondContent)
+			}
+		})
+
+	t.Run("embedded attribute matcher with both double and single quotes produces valid HTML and round-trips",
+		func(t *testing.T) {
+			t.Parallel()
+
+			// given: expected HTML with embedded attribute matchers combining apostrophes and double quotes
+			expectedFile := writeHTMLExpected(
+				t,
+				`<div data-msg='don&#39;t {{oneOf "can&#39;t" "won&#39;t"}}' `+
+					`data-pair='{{oneOf "a" "b"}}-{{regex `+"`it&#39;s`"+`}}'>old</div>`,
+			)
+			actual := `<div data-msg="don't can't" data-pair="a-it's">new</div>`
+			mt := &mockT{}
+
+			// when: updating the expected HTML file
+			testastic.AssertHTML(mt, expectedFile, actual, testastic.Update())
+
+			// then: updated HTML keeps valid single-quoted attributes without double-escaping literals and round-trips
+			if mt.failed {
+				t.Fatalf("update failed: %s", mt.message)
+			}
+
+			content, err := os.ReadFile(expectedFile)
+			if err != nil {
+				t.Fatalf("read updated file: %v", err)
+			}
+
+			updated := string(content)
+			wantTag := `<div data-msg='don&#39;t {{oneOf "can&#39;t" "won&#39;t"}}' ` +
+				`data-pair='{{oneOf "a" "b"}}-{{regex ` + "`it&#39;s`" + `}}'>new</div>`
+
+			if !strings.Contains(updated, wantTag) {
+				t.Errorf("expected updated HTML to contain %q, got:\n%s", wantTag, updated)
+			}
+
+			attrs := parseRawHTMLDivAttrs(t, updated)
+			if len(attrs) != 2 ||
+				attrs[0].Key != "data-msg" || attrs[0].Val != `don't {{oneOf "can't" "won't"}}` ||
+				attrs[1].Key != "data-pair" || attrs[1].Val != `{{oneOf "a" "b"}}-{{regex `+"`it's`"+`}}` {
+				t.Errorf("expected two valid embedded attributes from raw HTML parse, got %+v", attrs)
+			}
+
+			verifySame := &mockT{}
+			testastic.AssertHTML(verifySame, expectedFile, actual)
+
+			if verifySame.failed {
+				t.Errorf("follow-up with same actual failed: %s", verifySame.message)
+			}
+
+			verifyOther := &mockT{}
+			testastic.AssertHTML(verifyOther, expectedFile, `<div data-msg="don't won't" data-pair="b-it's">new</div>`)
+
+			if verifyOther.failed {
+				t.Errorf("follow-up with alternative values failed: %s", verifyOther.message)
+			}
+
+			verifyMismatch := &mockT{}
+			testastic.AssertHTML(verifyMismatch, expectedFile, `<div data-msg="don't will" data-pair="a-it's">new</div>`)
+
+			if !verifyMismatch.failed {
+				t.Error("expected follow-up with non-matching embedded value to fail")
+			}
+		})
+
+	t.Run("encoded apostrophe decoding applies only inside single-quoted attributes", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected HTML with &#39; in single-quoted, double-quoted, boolean/unquoted-neighbor, and text sites
+		expectedFile := writeHTMLExpected(
+			t,
+			`<div hidden tabindex=0 data-double="x='{{oneOf "&#39;" "ok"}}'" `+
+				`data-status = '{{oneOf "it&#39;s" "ok"}}'><p>{{oneOf "&#39;" "plain"}}</p></div>`,
+		)
+		mtMatch := &mockT{}
+		mtTextApostrophe := &mockT{}
+		mtDoubleAttrApostrophe := &mockT{}
+
+		// when: asserting with decoded apostrophe in the single-quoted attribute and literal &#39; elsewhere
+		testastic.AssertHTML(
+			mtMatch,
+			expectedFile,
+			`<div hidden="" tabindex="0" data-double="x='&amp;#39;'" data-status="it's"><p>&amp;#39;</p></div>`,
+		)
+		testastic.AssertHTML(
+			mtTextApostrophe,
+			expectedFile,
+			`<div hidden="" tabindex="0" data-double="x='&amp;#39;'" data-status="it's"><p>'</p></div>`,
+		)
+		testastic.AssertHTML(
+			mtDoubleAttrApostrophe,
+			expectedFile,
+			`<div hidden="" tabindex="0" data-double="x='''" data-status="it's"><p>&amp;#39;</p></div>`,
+		)
+
+		// then: only the single-quoted attribute matcher decodes &#39; to a literal apostrophe
+		if mtMatch.failed {
+			t.Errorf("expected single-quoted attribute matcher to decode &#39; and other sites to stay literal: %s",
+				mtMatch.message)
+		}
+
+		if !mtTextApostrophe.failed {
+			t.Error("expected text-node matcher &#39; not to be decoded as a literal apostrophe")
+		}
+
+		if !mtDoubleAttrApostrophe.failed {
+			t.Error("expected double-quoted attribute matcher &#39; not to be decoded as a literal apostrophe")
+		}
+	})
+
+	t.Run("SVG and MathML foreign-content tags round-trip single-quoted attribute matchers", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected HTML with single-quoted matchers inside SVG title, after self-closing SVG title, and in MathML
+		expectedFile := writeHTMLExpected(
+			t,
+			`<svg><title><span data-label='{{oneOf "it's" "ok"}}'>old</span></title></svg>`+
+				`<svg><title/><rect data-label='{{oneOf "it&#39;s" "ok"}}'/></svg>`+
+				`<math><annotation-xml encoding="text/html">`+
+				`<span data-math='{{oneOf "can&#39;t" "ok"}}'>old</span>`+
+				`</annotation-xml></math>`+
+				`<div data-msg='{{oneOf "don&#39;t" "do"}}'>old</div>`,
+		)
+		actual := `<svg><title><span data-label="it's">new</span></title></svg>` +
+			`<svg><title></title><rect data-label="it's"></rect></svg>` +
+			`<math><annotation-xml encoding="text/html"><span data-math="can't">new</span></annotation-xml></math>` +
+			`<div data-msg="don't">new</div>`
+		mt := &mockT{}
+
+		// when: updating the expected HTML file and re-asserting against the updated golden file
+		testastic.AssertHTML(mt, expectedFile, actual, testastic.Update())
+
+		// then: update succeeds and follow-up assertions decode single-quoted matchers across foreign-content boundaries
+		if mt.failed {
+			t.Fatalf("update failed: %s", mt.message)
+		}
+
+		verifySame := &mockT{}
+		testastic.AssertHTML(verifySame, expectedFile, actual)
+
+		if verifySame.failed {
+			t.Errorf("follow-up with same actual failed: %s", verifySame.message)
+		}
+
+		verifyOther := &mockT{}
+		testastic.AssertHTML(
+			verifyOther,
+			expectedFile,
+			`<svg><title><span data-label="ok">new</span></title></svg>`+
+				`<svg><title></title><rect data-label="ok"></rect></svg>`+
+				`<math><annotation-xml encoding="text/html"><span data-math="ok">new</span></annotation-xml></math>`+
+				`<div data-msg="do">new</div>`,
+		)
+
+		if verifyOther.failed {
+			t.Errorf("follow-up with alternative values failed: %s", verifyOther.message)
+		}
+
+		verifyMismatch := &mockT{}
+		testastic.AssertHTML(
+			verifyMismatch,
+			expectedFile,
+			`<svg><title><span data-label="nope">new</span></title></svg>`+
+				`<svg><title></title><rect data-label="it's"></rect></svg>`+
+				`<math><annotation-xml encoding="text/html"><span data-math="can't">new</span></annotation-xml></math>`+
+				`<div data-msg="don't">new</div>`,
+		)
+
+		if !verifyMismatch.failed {
+			t.Error("expected follow-up with non-matching foreign-content attribute value to fail")
+		}
+	})
+
+	t.Run("double-quoted attribute matcher containing literal &#39; round-trips across Update", func(t *testing.T) {
+		t.Parallel()
+
+		// given: double-quoted whole and embedded matchers containing literal &#39; and &amp;#39; alongside quotes
+		expectedFile := writeHTMLExpected(
+			t,
+			`<div data-entity="{{oneOf "&#39;" "ok"}}" `+
+				`data-mixed="don't {{oneOf "can't" "&#39;" "&amp;#39;"}} &amp;#39;">old</div>`,
+		)
+		actual := `<div data-entity="&amp;#39;" data-mixed="don't &amp;#39; &amp;#39;">new</div>`
+		mt := &mockT{}
+
+		// when: updating the expected HTML file
+		testastic.AssertHTML(mt, expectedFile, actual, testastic.Update())
+
+		// then: literal &#39; runs in matcher segments are escaped invertibly without altering literal segments
+		if mt.failed {
+			t.Fatalf("update failed: %s", mt.message)
+		}
+
+		content, err := os.ReadFile(expectedFile)
+		if err != nil {
+			t.Fatalf("read updated file: %v", err)
+		}
+
+		updated := string(content)
+		wantTag := `<div data-entity='{{oneOf "&amp;#39;" "ok"}}' ` +
+			`data-mixed='don&#39;t {{oneOf "can&#39;t" "&amp;#39;" "&amp;amp;#39;"}} &amp;#39;'>new</div>`
+
+		if !strings.Contains(updated, wantTag) {
+			t.Errorf("expected updated HTML to contain %q, got:\n%s", wantTag, updated)
+		}
+
+		attrs := parseRawHTMLDivAttrs(t, updated)
+		if len(attrs) != 2 ||
+			attrs[0].Key != "data-entity" || attrs[0].Val != `{{oneOf "&#39;" "ok"}}` ||
+			attrs[1].Key != "data-mixed" || attrs[1].Val != `don't {{oneOf "can't" "&#39;" "&amp;#39;"}} &#39;` {
+			t.Errorf("expected invertible raw HTML attribute values, got %+v", attrs)
+		}
+
+		verifySame := &mockT{}
+		testastic.AssertHTML(verifySame, expectedFile, actual)
+
+		if verifySame.failed {
+			t.Errorf("follow-up with literal &#39; actual failed: %s", verifySame.message)
+		}
+
+		verifyApostropheCandidate := &mockT{}
+		testastic.AssertHTML(
+			verifyApostropheCandidate,
+			expectedFile,
+			`<div data-entity="ok" data-mixed="don't can't &amp;#39;">new</div>`,
+		)
+
+		if verifyApostropheCandidate.failed {
+			t.Errorf("follow-up with apostrophe candidate failed: %s", verifyApostropheCandidate.message)
+		}
+
+		verifyDoubleAmpCandidate := &mockT{}
+		testastic.AssertHTML(
+			verifyDoubleAmpCandidate,
+			expectedFile,
+			`<div data-entity="ok" data-mixed="don't &amp;amp;#39; &amp;#39;">new</div>`,
+		)
+
+		if verifyDoubleAmpCandidate.failed {
+			t.Errorf("follow-up with &amp;#39; candidate failed: %s", verifyDoubleAmpCandidate.message)
+		}
+
+		verifyApostropheRejected := &mockT{}
+		testastic.AssertHTML(
+			verifyApostropheRejected,
+			expectedFile,
+			`<div data-entity="'" data-mixed="don't &amp;#39; &amp;#39;">new</div>`,
+		)
+
+		if !verifyApostropheRejected.failed {
+			t.Error("expected data-entity literal &#39; matcher not to match a literal apostrophe")
+		}
+
+		// when: updating a second time against the updated golden file
+		mtSecond := &mockT{}
+		testastic.AssertHTML(
+			mtSecond,
+			expectedFile,
+			`<div data-entity="&amp;#39;" data-mixed="don't &amp;#39; &amp;#39;">newer</div>`,
+			testastic.Update(),
+		)
+
+		// then: repeated update remains idempotent
+		if mtSecond.failed {
+			t.Fatalf("second update failed: %s", mtSecond.message)
+		}
+
+		secondContent, err := os.ReadFile(expectedFile)
+		if err != nil {
+			t.Fatalf("read second updated file: %v", err)
+		}
+
+		wantSecondTag := `<div data-entity='{{oneOf "&amp;#39;" "ok"}}' ` +
+			`data-mixed='don&#39;t {{oneOf "can&#39;t" "&amp;#39;" "&amp;amp;#39;"}} &amp;#39;'>newer</div>`
+
+		if !strings.Contains(string(secondContent), wantSecondTag) {
+			t.Errorf("expected second update to contain %q, got:\n%s", wantSecondTag, secondContent)
 		}
 	})
 }
