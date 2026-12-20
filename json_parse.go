@@ -23,6 +23,14 @@ const jsonMatcherPlaceholderPrefix = "__TESTASTIC_MATCHER_"
 
 type jsonMatcherPreparer struct{}
 
+type jsonMatcherSiteKind uint8
+
+const (
+	jsonSiteUnquoted jsonMatcherSiteKind = iota
+	jsonSiteWholeQuoted
+	jsonSiteEmbedded
+)
+
 func (jsonMatcherPreparer) prepare(source string, opts matcherCompileOptions) (preparedMatcherSource, error) {
 	openDelim, closeDelim := opts.delimiters()
 
@@ -36,20 +44,19 @@ func (jsonMatcherPreparer) prepare(source string, opts matcherCompileOptions) (p
 		return preparedMatcherSource{source: source}, nil
 	}
 
-	embedded := classifyJSONMatcherSites(source, sites)
+	kinds := classifyJSONMatcherSites(source, sites)
 	for index := range sites {
-		wholeQuoted := isWholeQuotedJSONSite(source, sites[index])
-		if embedded[index] {
+		if kinds[index] == jsonSiteEmbedded {
 			sites[index].replacement = rawMatcherPlaceholder
 		}
 
-		if wholeQuoted || embedded[index] {
+		if kinds[index] != jsonSiteUnquoted {
 			sites[index].original = decodeJSONStringLiteral(sites[index].original)
 			sites[index].expression = strings.Trim(decodeJSONStringLiteral(sites[index].expression), " \t")
 		}
 	}
 
-	literalSource := substituteJSONLiteralSites(source, sites, embedded)
+	literalSource := substituteJSONLiteralSites(source, sites, kinds)
 
 	var literalData any
 
@@ -88,8 +95,8 @@ func decodeJSONStringLiteral(raw string) string {
 	return decoded
 }
 
-func classifyJSONMatcherSites(source string, sites []matcherSourceSite) []bool {
-	embedded := make([]bool, len(sites))
+func classifyJSONMatcherSites(source string, sites []matcherSourceSite) []jsonMatcherSiteKind {
+	kinds := make([]jsonMatcherSiteKind, len(sites))
 	inString := false
 	escaped := false
 	cursor := 0
@@ -110,38 +117,23 @@ func classifyJSONMatcherSites(source string, sites []matcherSourceSite) []bool {
 			cursor++
 		}
 
-		if inString && !isInsideJSONObjectKey(source, site.end) {
-			embedded[idx] = true
+		switch {
+		case isWholeQuotedJSONSite(source, site):
+			kinds[idx] = jsonSiteWholeQuoted
+		case inString:
+			kinds[idx] = jsonSiteEmbedded
+		default:
+			kinds[idx] = jsonSiteUnquoted
 		}
 
+		escaped = false
 		cursor = site.end
 	}
 
-	return embedded
+	return kinds
 }
 
-// isInsideJSONObjectKey reports whether the JSON string literal continuing at
-// offset ends at an object key (followed by ':').
-func isInsideJSONObjectKey(source string, offset int) bool {
-	escaped := false
-
-	for i := offset; i < len(source); i++ {
-		switch {
-		case escaped:
-			escaped = false
-		case source[i] == '\\':
-			escaped = true
-		case source[i] == '"':
-			rest := strings.TrimLeft(source[i+1:], " \t\n\r")
-
-			return strings.HasPrefix(rest, ":")
-		}
-	}
-
-	return false
-}
-
-func substituteJSONLiteralSites(source string, sites []matcherSourceSite, embedded []bool) string {
+func substituteJSONLiteralSites(source string, sites []matcherSourceSite, kinds []jsonMatcherSiteKind) string {
 	var result strings.Builder
 
 	lastEnd := 0
@@ -149,8 +141,12 @@ func substituteJSONLiteralSites(source string, sites []matcherSourceSite, embedd
 	for index, site := range sites {
 		result.WriteString(source[lastEnd:site.start])
 
-		if !embedded[index] {
+		switch kinds[index] {
+		case jsonSiteUnquoted:
 			result.WriteString("null")
+		case jsonSiteWholeQuoted:
+			result.WriteString(`""`)
+		case jsonSiteEmbedded:
 		}
 
 		lastEnd = site.end

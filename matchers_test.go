@@ -705,9 +705,13 @@ func TestMatcherEdgeCasesAndEmbeddedSupport(t *testing.T) {
 		// when: asserting JSON against the file
 		testastic.AssertJSON(mt, path, `{"user-1": "alice"}`)
 
-		// then: it fails fatally as invalid JSON rather than comparing against a placeholder key
+		// then: it fails fatally with a clear map-key error and no leaked placeholder
 		if !mt.fatal {
 			t.Error("expected embedded matcher in JSON key to fail fatally")
+		}
+
+		if !strings.Contains(mt.message, "matchers are not supported in map keys") {
+			t.Errorf("expected map key matcher error, got:\n%s", mt.message)
 		}
 
 		if strings.Contains(mt.message, "__TESTASTIC_") {

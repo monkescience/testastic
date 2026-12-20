@@ -750,3 +750,150 @@ func TestAssertJSON_OverlappingQuotedMatchersFailWithoutPanic(t *testing.T) {
 		testastic.AssertJSON(t, quotedDelimFile, `{"count":42}`, testastic.WithDelimiters(`:"`, `!!`))
 	})
 }
+
+func TestAssertJSON_MatcherInObjectKey(t *testing.T) {
+	t.Parallel()
+
+	keyCases := []struct {
+		name            string
+		expected        string
+		actual          string
+		wantMatcherExpr string
+	}{
+		{
+			name:            "whole-key matcher",
+			expected:        `{"{{anyString}}": "val"}`,
+			actual:          `{"key": "val"}`,
+			wantMatcherExpr: `"{{anyString}}"`,
+		},
+		{
+			name:            "prefix embedded matcher in key",
+			expected:        `{"prefix-{{anyString}}": "val"}`,
+			actual:          `{"prefix-abc": "val"}`,
+			wantMatcherExpr: `"{{anyString}}"`,
+		},
+		{
+			name:            "suffix embedded matcher in key",
+			expected:        `{"{{anyString}}-suffix": "val"}`,
+			actual:          `{"abc-suffix": "val"}`,
+			wantMatcherExpr: `"{{anyString}}"`,
+		},
+		{
+			name:            "multiple embedded matchers in key",
+			expected:        `{"a-{{anyInt}}-{{anyString}}": "val"}`,
+			actual:          `{"a-42-ok": "val"}`,
+			wantMatcherExpr: `"{{anyInt}}"`,
+		},
+		{
+			name:            "embedded matcher in key with escaped quote and whitespace before colon",
+			expected:        "{\"pre\\\"-{{anyString}}\" \n\t : \"val\"}",
+			actual:          `{"pre\"-abc": "val"}`,
+			wantMatcherExpr: `"{{anyString}}"`,
+		},
+		{
+			name:            "embedded matcher in key followed by escaped quote",
+			expected:        `{"{{anyString}}-\"post" : "val"}`,
+			actual:          `{"abc-\"post": "val"}`,
+			wantMatcherExpr: `"{{anyString}}"`,
+		},
+		{
+			name:            "embedded matcher with escaped quotes inside key",
+			expected:        `{"prefix-{{oneOf \"a\" \"b\"}}": "val"}`,
+			actual:          `{"prefix-a": "val"}`,
+			wantMatcherExpr: `"{{oneOf \"a\" \"b\"}}"`,
+		},
+		{
+			name:            "embedded matcher in nested object key",
+			expected:        `{"outer": {"prefix-{{anyString}}": "val"}}`,
+			actual:          `{"outer": {"prefix-abc": "val"}}`,
+			wantMatcherExpr: `"{{anyString}}"`,
+		},
+	}
+
+	for _, tc := range keyCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// given: an expected JSON file with a matcher in an object key
+			expectedFile := filepath.Join(t.TempDir(), "expected.json")
+			writeTestFile(t, expectedFile, tc.expected)
+
+			mt := &mockT{}
+
+			// when: asserting JSON against the expected file
+			testastic.AssertJSON(mt, expectedFile, tc.actual)
+
+			// then: it fails fatally with the map-key error naming the offending matcher and no placeholder leak
+			if !mt.fatal {
+				t.Fatalf("expected fatal error, got failed=%v fatal=%v message=%q", mt.failed, mt.fatal, mt.message)
+			}
+
+			if !strings.Contains(mt.message, "matchers are not supported in map keys") {
+				t.Errorf("expected map-key matcher error, got: %s", mt.message)
+			}
+
+			if !strings.Contains(mt.message, tc.wantMatcherExpr) {
+				t.Errorf("expected error to name matcher %s, got: %s", tc.wantMatcherExpr, mt.message)
+			}
+
+			if strings.Contains(mt.message, "decode JSON") {
+				t.Errorf("expected map-key error instead of JSON decode error, got: %s", mt.message)
+			}
+
+			if strings.Contains(mt.message, "__TESTASTIC_") {
+				t.Errorf("internal placeholder leaked in error: %s", mt.message)
+			}
+		})
+	}
+
+	t.Run("embedded matcher in string value containing colon matches normally", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected JSON files with embedded matchers inside string values containing colons
+		dir := t.TempDir()
+		colonAfterFile := filepath.Join(dir, "colon_after.json")
+		colonBeforeFile := filepath.Join(dir, "colon_before.json")
+
+		writeTestFile(t, colonAfterFile, `{"msg": "prefix-{{anyString}}: ok"}`)
+		writeTestFile(t, colonBeforeFile, `{"msg": "key: {{anyString}}"}`)
+
+		mtMismatch := &mockT{}
+
+		// when: asserting matching and non-matching JSON values
+		testastic.AssertJSON(t, colonAfterFile, `{"msg": "prefix-hello: ok"}`)
+		testastic.AssertJSON(t, colonBeforeFile, `{"msg": "key: world"}`)
+		testastic.AssertJSON(mtMismatch, colonAfterFile, `{"msg": "prefix-hello: bad"}`)
+
+		// then: matching values pass and non-matching values fail non-fatally as a normal diff
+		if !mtMismatch.failed || mtMismatch.fatal {
+			t.Errorf("expected non-fatal mismatch, got failed=%v fatal=%v message=%q",
+				mtMismatch.failed, mtMismatch.fatal, mtMismatch.message)
+		}
+	})
+
+	t.Run("malformed JSON with colon after value still reports JSON parse error", func(t *testing.T) {
+		t.Parallel()
+
+		// given: malformed JSON with an embedded matcher followed by a colon outside an object key
+		expectedFile := filepath.Join(t.TempDir(), "malformed.json")
+		writeTestFile(t, expectedFile, `["prefix-{{anyString}}": "val"]`)
+
+		mt := &mockT{}
+
+		// when: asserting JSON against the malformed expected file
+		testastic.AssertJSON(mt, expectedFile, `["prefix-abc"]`)
+
+		// then: it fails fatally with a JSON parse error rather than a map-key matcher error
+		if !mt.fatal {
+			t.Fatalf("expected fatal parse error, got failed=%v fatal=%v message=%q", mt.failed, mt.fatal, mt.message)
+		}
+
+		if !strings.Contains(mt.message, "failed to parse expected file as JSON") {
+			t.Errorf("expected JSON parse error, got: %s", mt.message)
+		}
+
+		if strings.Contains(mt.message, "matchers are not supported in map keys") {
+			t.Errorf("unexpected map-key error for malformed JSON: %s", mt.message)
+		}
+	})
+}
