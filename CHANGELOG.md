@@ -1,5 +1,26 @@
 # Changelog
 
+## [v0.8.1](https://github.com/monkescience/testastic/compare/v0.8.0...v0.8.1) (2026-12-20)
+
+### Features
+
+- **html:** add HTMLFragment option for fragment assertions ([13a00c7](https://github.com/monkescience/testastic/commit/13a00c778672ec0dcbc9074906a565e87e81391c))
+
+### Bug Fixes
+
+- **html:** preserve significant whitespace in HTML diffs and updates ([c2b618f](https://github.com/monkescience/testastic/commit/c2b618f16e8a4ffaf82fb44d5ef10ced7a8c35c3))
+- **html:** quote HTML attribute matchers containing double quotes ([983baf2](https://github.com/monkescience/testastic/commit/983baf22e7a1f156de9abb0ea58e6c2f96201249))
+- **html:** preserve attribute namespaces in comparison and rendering ([f51988b](https://github.com/monkescience/testastic/commit/f51988bc930c714955311cd79f59bc87a85632ce))
+- **html:** preserve top-level HTML comments without a doctype ([d48fd4c](https://github.com/monkescience/testastic/commit/d48fd4cac249d335e36bdc990a6aeed0f481b237))
+- **diff:** omit ignored array paths from JSON and YAML failure diffs ([258c2bd](https://github.com/monkescience/testastic/commit/258c2bdc4f8890a01b02d37877510b8439ff32b4))
+- **matcher:** report map-key error for matchers in JSON object keys ([8fd7aa6](https://github.com/monkescience/testastic/commit/8fd7aa652efbecce19e9383b6db51a222915bcec))
+- **matcher:** prevent panic on overlapping quoted JSON matchers ([585b3ad](https://github.com/monkescience/testastic/commit/585b3ad1483df238dfa36cac010cc3a1956ca203))
+- **matcher:** accept tabs and multiple spaces in matcher expressions ([50679bd](https://github.com/monkescience/testastic/commit/50679bdd597f522215f0d48602b4454ce923d604))
+- **coverage:** batch subprocess coverage inputs and handle comma paths ([ac1dd48](https://github.com/monkescience/testastic/commit/ac1dd48ce1da01cb0dc3217805d520654f91d28c))
+- **process:** enforce case-insensitive GOCOVERDIR guard in WithEnv ([d46743d](https://github.com/monkescience/testastic/commit/d46743d6f1cc25b9dc2a1049609f7308a40e4348))
+- **update:** preserve golden file permissions and default to 0644 ([fa9055d](https://github.com/monkescience/testastic/commit/fa9055db7a22c9e2deeb6918422a88432c345e15))
+- **yaml:** unescape single- and double-quoted YAML matcher expressions ([ffffdba](https://github.com/monkescience/testastic/commit/ffffdbaf7705164bd106ee25f43994a222435d79))
+
 ## [v0.8.0](https://github.com/monkescience/testastic/compare/v0.7.0...v0.8.0) (2026-12-19)
 
 ### ⚠ BREAKING CHANGES
