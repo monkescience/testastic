@@ -10,16 +10,20 @@ import (
 type htmlRenderOptions struct {
 	preserveOriginal   bool
 	preserveWhitespace bool
+	rawTextRoot        bool
 }
 
 func formatHTMLDiffInline(diagnostic htmlDiagnostic, opts diffFormatOptions) string {
-	renderOpts := htmlRenderOptions{preserveWhitespace: diagnostic.preserveWhitespace}
+	renderOpts := htmlRenderOptions{
+		preserveWhitespace: diagnostic.preserveWhitespace,
+		rawTextRoot:        diagnostic.rawTextRoot,
+	}
 	expHTML := renderHTML(diagnostic.expected, renderOpts)
 	actHTML := renderHTML(diagnostic.actual, renderOpts)
 
 	if diagnostic.preserveWhitespace && expHTML == actHTML {
-		expHTML = renderStructuredHTML(diagnostic.expected)
-		actHTML = renderStructuredHTML(diagnostic.actual)
+		expHTML = renderStructuredHTML(diagnostic.expected, diagnostic.rawTextRoot)
+		actHTML = renderStructuredHTML(diagnostic.actual, diagnostic.rawTextRoot)
 	}
 
 	expLines := strings.Split(expHTML, "\n")
@@ -487,20 +491,20 @@ func renderSingleQuotedHTMLAttrValue(val any, rendered string) string {
 
 func renderHTML(node *htmlNode, opts htmlRenderOptions) string {
 	if opts.preserveWhitespace {
-		return renderWhitespacePreservingHTML(node, opts.preserveOriginal)
+		return renderWhitespacePreservingHTML(node, opts.rawTextRoot, opts.preserveOriginal)
 	}
 
-	return renderPrettyHTMLWithMode(node, 0, opts.preserveOriginal)
+	return renderPrettyHTMLWithMode(node, 0, opts.rawTextRoot, opts.preserveOriginal)
 }
 
-func renderWhitespacePreservingHTML(node *htmlNode, preserveOriginal bool) string {
+func renderWhitespacePreservingHTML(node *htmlNode, rawTextRoot, preserveOriginal bool) string {
 	if node == nil {
 		return ""
 	}
 
 	var sb strings.Builder
 
-	writeWhitespacePreservingHTML(&sb, node, false, preserveOriginal)
+	writeWhitespacePreservingHTML(&sb, node, rawTextRoot, preserveOriginal)
 
 	return sb.String()
 }
@@ -514,7 +518,7 @@ func writeWhitespacePreservingHTML(sb *strings.Builder, node *htmlNode, rawText,
 	case htmlElement:
 		if node.Tag == htmlDocumentTag {
 			for _, child := range node.Children {
-				writeWhitespacePreservingHTML(sb, child, false, preserveOriginal)
+				writeWhitespacePreservingHTML(sb, child, rawText, preserveOriginal)
 			}
 
 			return
@@ -562,14 +566,14 @@ func writeWhitespacePreservingHTML(sb *strings.Builder, node *htmlNode, rawText,
 	}
 }
 
-func renderStructuredHTML(node *htmlNode) string {
+func renderStructuredHTML(node *htmlNode, rawTextRoot bool) string {
 	if node == nil {
 		return ""
 	}
 
 	var sb strings.Builder
 
-	writeStructuredHTML(&sb, node, 0, false)
+	writeStructuredHTML(&sb, node, 0, rawTextRoot)
 
 	return sb.String()
 }
@@ -589,7 +593,7 @@ func writeStructuredHTML(sb *strings.Builder, node *htmlNode, indent int, rawTex
 					sb.WriteByte('\n')
 				}
 
-				writeStructuredHTML(sb, child, indent, false)
+				writeStructuredHTML(sb, child, indent, rawText)
 			}
 
 			return
@@ -655,7 +659,7 @@ func writeHTMLStartTag(sb *strings.Builder, node *htmlNode, preserveOriginal boo
 	sb.WriteString(">")
 }
 
-func renderPrettyHTMLWithMode(node *htmlNode, indent int, preserveOriginal bool) string {
+func renderPrettyHTMLWithMode(node *htmlNode, indent int, rawText, preserveOriginal bool) string {
 	if node == nil {
 		return ""
 	}
@@ -666,13 +670,13 @@ func renderPrettyHTMLWithMode(node *htmlNode, indent int, preserveOriginal bool)
 
 	switch node.Type {
 	case htmlElement:
-		renderPrettyHTMLElement(&sb, node, indent, indentStr, preserveOriginal)
+		renderPrettyHTMLElement(&sb, node, indent, indentStr, rawText, preserveOriginal)
 
 	case htmlText:
 		text := getTextContent(node)
 		if strings.TrimSpace(text) != "" {
 			sb.WriteString(indentStr)
-			sb.WriteString(strings.TrimSpace(renderHTMLValue(node.Text, false, preserveOriginal)))
+			sb.WriteString(strings.TrimSpace(renderHTMLValue(node.Text, rawText, preserveOriginal)))
 		}
 
 	case htmlComment:
@@ -691,7 +695,7 @@ func renderPrettyHTMLWithMode(node *htmlNode, indent int, preserveOriginal bool)
 }
 
 func renderPrettyHTMLElement(
-	sb *strings.Builder, node *htmlNode, indent int, indentStr string, preserveOriginal bool,
+	sb *strings.Builder, node *htmlNode, indent int, indentStr string, rawText, preserveOriginal bool,
 ) {
 	children := filterHTMLRenderChildren(node.Children)
 
@@ -701,7 +705,7 @@ func renderPrettyHTMLElement(
 				sb.WriteString("\n")
 			}
 
-			sb.WriteString(renderPrettyHTMLWithMode(child, indent, preserveOriginal))
+			sb.WriteString(renderPrettyHTMLWithMode(child, indent, rawText, preserveOriginal))
 		}
 
 		return
@@ -714,8 +718,10 @@ func renderPrettyHTMLElement(
 		return
 	}
 
+	childRaw := isRawTextElement(node.Tag)
+
 	if len(children) == 1 && children[0].Type == htmlText {
-		sb.WriteString(renderHTMLValue(children[0].Text, isRawTextElement(node.Tag), preserveOriginal))
+		sb.WriteString(renderHTMLValue(children[0].Text, childRaw, preserveOriginal))
 		sb.WriteString("</")
 		sb.WriteString(node.Tag)
 		sb.WriteString(">")
@@ -726,7 +732,7 @@ func renderPrettyHTMLElement(
 	if len(children) > 0 {
 		for _, child := range children {
 			sb.WriteString("\n")
-			sb.WriteString(renderPrettyHTMLWithMode(child, indent+1, preserveOriginal))
+			sb.WriteString(renderPrettyHTMLWithMode(child, indent+1, childRaw, preserveOriginal))
 		}
 
 		sb.WriteString("\n")
@@ -766,6 +772,15 @@ func isVoidElement(tag string) bool {
 func isRawTextElement(tag string) bool {
 	switch strings.ToLower(tag) {
 	case "script", "style":
+		return true
+	default:
+		return false
+	}
+}
+
+func isRawTextFragmentContext(tag string) bool {
+	switch strings.ToLower(tag) {
+	case "style", "xmp", "iframe", "noembed", "noframes", "script", "noscript", "plaintext":
 		return true
 	default:
 		return false

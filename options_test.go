@@ -1117,3 +1117,146 @@ func TestHTMLSiblingIndexMatching(t *testing.T) {
 		}
 	})
 }
+
+func TestHTMLFragmentValidation(t *testing.T) {
+	t.Parallel()
+
+	invalidCases := []struct {
+		name string
+		tag  string
+	}{
+		{name: "empty tag", tag: ""},
+		{name: "whitespace-only tag", tag: "   "},
+		{name: "leading and trailing spaces", tag: " tbody "},
+		{name: "opening angle brackets", tag: "<tbody>"},
+		{name: "closing angle brackets", tag: "</tbody>"},
+		{name: "HTML path syntax", tag: "tbody > tr"},
+		{name: "CSS class selector", tag: "div.card"},
+		{name: "CSS id selector", tag: "div#main"},
+		{name: "leading digit", tag: "1div"},
+		{name: "leading hyphen", tag: "-div"},
+		{name: "embedded newline", tag: "div\n"},
+		{name: "namespaced tag", tag: "svg:g"},
+		{name: "non-ASCII character", tag: "divé"},
+	}
+
+	for _, tc := range invalidCases {
+		t.Run("rejects "+tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// given: an expected HTML file and an invalid HTMLFragment context tag
+			path := filepath.Join(t.TempDir(), "expected.html")
+			writeTestFile(t, path, `<tr><td>Alice</td></tr>`)
+
+			mtAssert := &mockT{}
+			mtRequire := &mockT{}
+
+			// when: calling AssertHTML and RequireHTML with the invalid HTMLFragment tag
+			testastic.AssertHTML(mtAssert, path, `<tr><td>Alice</td></tr>`, testastic.HTMLFragment(tc.tag))
+			testastic.RequireHTML(mtRequire, path, `<tr><td>Alice</td></tr>`, testastic.HTMLFragment(tc.tag))
+
+			// then: both fail fatally and name AssertHTML and the invalid HTMLFragment option
+			wantTag := fmt.Sprintf("HTMLFragment(%q)", tc.tag)
+
+			for _, mt := range []*mockT{mtAssert, mtRequire} {
+				if !mt.fatal {
+					t.Errorf("expected HTMLFragment(%q) to fail fatally", tc.tag)
+				}
+
+				if !strings.Contains(mt.message, "AssertHTML") || !strings.Contains(mt.message, wantTag) {
+					t.Errorf("expected fatal message naming AssertHTML and %s, got:\n%s", wantTag, mt.message)
+				}
+			}
+		})
+	}
+
+	t.Run("rejects invalid tag even when followed by a valid HTMLFragment", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an expected HTML file and an invalid HTMLFragment followed by a valid one
+		path := filepath.Join(t.TempDir(), "expected.html")
+		writeTestFile(t, path, `<tr><td>Alice</td></tr>`)
+
+		mt := &mockT{}
+
+		// when: asserting HTML with both invalid and valid HTMLFragment options
+		testastic.AssertHTML(mt, path, `<tr><td>Alice</td></tr>`,
+			testastic.HTMLFragment(""),
+			testastic.HTMLFragment("tbody"),
+		)
+
+		// then: validation fails fatally and reports the invalid option
+		if !mt.fatal {
+			t.Error("expected invalid HTMLFragment followed by valid one to fail fatally")
+		}
+
+		if !strings.Contains(mt.message, `HTMLFragment("")`) {
+			t.Errorf("expected invalid HTMLFragment in message, got:\n%s", mt.message)
+		}
+	})
+
+	t.Run("repeated valid HTMLFragment uses last-wins semantics", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an expected table-row fragment file
+		path := filepath.Join(t.TempDir(), "row.html")
+		writeTestFile(t, path, `<tr><td>Alice</td></tr>`)
+
+		mtLastTbody := &mockT{}
+		mtLastBody := &mockT{}
+
+		// when: overriding HTMLFragment("body") with HTMLFragment("tbody") and vice versa
+		testastic.AssertHTML(mtLastTbody, path, `Alice`,
+			testastic.HTMLFragment("body"),
+			testastic.HTMLFragment("tbody"),
+		)
+		testastic.AssertHTML(mtLastBody, path, `Alice`,
+			testastic.HTMLFragment("tbody"),
+			testastic.HTMLFragment("body"),
+		)
+
+		// then: last option wins so tbody preserves tr/td and fails while body strips them
+		if !mtLastTbody.failed || mtLastTbody.fatal {
+			t.Errorf("expected HTMLFragment(tbody) last-wins to fail comparison, got failed=%v fatal=%v",
+				mtLastTbody.failed, mtLastTbody.fatal)
+		}
+
+		if mtLastBody.failed {
+			t.Errorf("expected HTMLFragment(body) last-wins to strip tr/td, got:\n%s", mtLastBody.message)
+		}
+	})
+
+	t.Run("reports unsupported option before context validation on non-HTML assertions", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected JSON, YAML, and plain-text files
+		dir := t.TempDir()
+		jsonPath := filepath.Join(dir, "a.json")
+		yamlPath := filepath.Join(dir, "a.yaml")
+		filePath := filepath.Join(dir, "a.txt")
+
+		writeTestFile(t, jsonPath, `{"a":1}`)
+		writeTestFile(t, yamlPath, "a: 1\n")
+		writeTestFile(t, filePath, "a\n")
+
+		mtJSON := &mockT{}
+		mtYAML := &mockT{}
+		mtFile := &mockT{}
+
+		// when: passing HTMLFragment to non-HTML assertions
+		testastic.AssertJSON(mtJSON, jsonPath, `{"a":1}`, testastic.HTMLFragment(""))
+		testastic.AssertYAML(mtYAML, yamlPath, "a: 1\n", testastic.HTMLFragment("<div>"))
+		testastic.AssertFile(mtFile, filePath, "a\n", testastic.HTMLFragment("tbody"))
+
+		// then: all fail fatally reporting unsupported options rather than invalid fragment tag
+		for _, mt := range []*mockT{mtJSON, mtYAML, mtFile} {
+			if !mt.fatal {
+				t.Error("expected HTMLFragment on non-HTML assertion to fail fatally")
+			}
+
+			if !strings.Contains(mt.message, "unsupported options") || !strings.Contains(mt.message, "HTMLFragment") {
+				t.Errorf("expected unsupported options error naming HTMLFragment, got:\n%s", mt.message)
+			}
+		}
+	})
+}

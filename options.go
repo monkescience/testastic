@@ -82,6 +82,8 @@ type config struct {
 
 	IgnoreComments        bool
 	PreserveWhitespace    bool
+	HTMLFragmentContext   string
+	HTMLFragmentErrors    []error
 	IgnoredElements       []string
 	IgnoredElementPaths   []string
 	IgnoredAttributes     []string
@@ -105,10 +107,11 @@ type config struct {
 }
 
 var (
-	errInvalidDelimiters    = errors.New("delimiters must not be empty")
-	errNegativeDiffContext  = errors.New("diff context lines must not be negative")
-	errInvalidArrayPath     = errors.New(`array order path must start with "$", "$.", or "$[<index>]"`)
-	errInvalidAttributePath = errors.New(`attribute path must use non-empty "path@attribute" format`)
+	errInvalidDelimiters     = errors.New("delimiters must not be empty")
+	errNegativeDiffContext   = errors.New("diff context lines must not be negative")
+	errInvalidArrayPath      = errors.New(`array order path must start with "$", "$.", or "$[<index>]"`)
+	errInvalidAttributePath  = errors.New(`attribute path must use non-empty "path@attribute" format`)
+	errInvalidHTMLContextTag = errors.New("context tag must be a non-empty valid HTML tag name")
 )
 
 const (
@@ -341,6 +344,43 @@ func PreserveWhitespace() DocumentOption {
 	})
 }
 
+// HTMLFragment parses both expected and actual HTML as a fragment using
+// [golang.org/x/net/html.ParseFragment] with contextTag as the parent element
+// (for example, "body", "div", "tbody", "tr", or "select").
+//
+// By default, [AssertHTML] uses full-document HTML5 parsing, which wraps
+// partial snippets in <html><head></head><body>...</body></html> on missing-file
+// creation or update and strips bare context-dependent tags such as <tr> and
+// <td>. Use HTMLFragment when testing HTML components or partial snippets so
+// fragment tags are preserved without synthetic document wrappers, and HTML
+// path options (such as [IgnoreElementAt], [IgnoreAttributeAt], and
+// [IgnoreChildOrderAt]) resolve from the fragment root (for example,
+// "tr > td").
+//
+// contextTag is matched case-insensitively and normalized to lowercase.
+// Passing an empty string or an invalid HTML tag name fails the assertion
+// fatally. When repeated, the last valid HTMLFragment option wins, while any
+// invalid HTMLFragment option still fails validation fatally.
+func HTMLFragment(contextTag string) DocumentOption {
+	return documentOptionFunc(func(c *config) {
+		c.applied = append(c.applied, optionMeta{
+			name:        "HTMLFragment",
+			supportedBy: []assertType{assertHTML},
+		})
+
+		if !isValidHTMLContextTag(contextTag) {
+			c.HTMLFragmentErrors = append(
+				c.HTMLFragmentErrors,
+				fmt.Errorf("HTMLFragment(%q): %w", contextTag, errInvalidHTMLContextTag),
+			)
+
+			return
+		}
+
+		c.HTMLFragmentContext = strings.ToLower(contextTag)
+	})
+}
+
 // IgnoreChildOrder makes child element comparison order-insensitive globally in HTML.
 // Child elements are compared as sets rather than sequences.
 func IgnoreChildOrder() DocumentOption {
@@ -487,6 +527,16 @@ func validateDocumentConfig(tb testing.TB, assertName string, target assertType,
 
 	if len(cfg.PathErrors) > 0 {
 		tb.Fatalf("testastic: invalid path option for %s: %v", assertName, errors.Join(cfg.PathErrors...))
+
+		return false
+	}
+
+	if len(cfg.HTMLFragmentErrors) > 0 {
+		tb.Fatalf(
+			"testastic: invalid HTML fragment option for %s: %v",
+			assertName,
+			errors.Join(cfg.HTMLFragmentErrors...),
+		)
 
 		return false
 	}
@@ -689,6 +739,32 @@ func isValidAttributePath(entry string) bool {
 	}
 
 	return strings.TrimSpace(elemPath) != "" && strings.TrimSpace(attrName) != ""
+}
+
+func isValidHTMLContextTag(tag string) bool {
+	if tag == "" {
+		return false
+	}
+
+	for i := range len(tag) {
+		b := tag[i]
+		isLetter := (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+
+		if i == 0 {
+			if !isLetter {
+				return false
+			}
+
+			continue
+		}
+
+		isDigit := b >= '0' && b <= '9'
+		if !isLetter && !isDigit && b != '-' {
+			return false
+		}
+	}
+
+	return true
 }
 
 // shouldUpdate checks if expected files should be updated.

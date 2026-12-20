@@ -17,11 +17,23 @@ var errUnsupportedHTMLType = errors.New(
 // The actual value can be []byte, string, defined string or []byte types, io.Reader,
 // or any type implementing fmt.Stringer.
 //
+// By default, AssertHTML parses both expected and actual inputs with
+// full-document HTML5 parsing ([golang.org/x/net/html.Parse]). Full-document
+// parsing wraps partial snippets in <html><head></head><body>...</body></html>
+// when creating or updating expected files, and strips bare context-dependent
+// tags such as <tr>, <td>, <th>, <tbody>, and <col> unless enclosed in their
+// valid parent element (for example, <table><tbody>...</tbody></table>).
+//
+// To compare partial HTML snippets or components without synthetic document
+// wrappers and preserve context-dependent tags, pass [HTMLFragment] with the
+// parent element tag name (for example, HTMLFragment("body") or
+// HTMLFragment("tbody")).
+//
 // Example:
 //
 //	testastic.AssertHTML(t, "testdata/user.expected.html", resp.Body)
 //	testastic.AssertHTML(t, "testdata/user.expected.html", htmlBytes)
-//	testastic.AssertHTML(t, "testdata/user.expected.html", htmlString)
+//	testastic.AssertHTML(t, "testdata/row.expected.html", rowHTML, testastic.HTMLFragment("tbody"))
 func AssertHTML(tb testing.TB, expectedFile string, actual any, opts ...DocumentOption) {
 	tb.Helper()
 
@@ -38,20 +50,22 @@ func AssertHTML(tb testing.TB, expectedFile string, actual any, opts ...Document
 	}
 
 	createHTML := func(path string, actual []byte) error {
-		return createExpectedHTMLFile(path, actual, cfg.PreserveWhitespace)
+		return createExpectedHTMLFile(path, actual, cfg)
 	}
 	if handleMissingExpectedFile(tb, expectedFile, actualBytes, cfg.Update, createHTML) {
 		return
 	}
 
-	expected, err := parseExpectedHTMLFile(expectedFile, cfg.matcherOptions(), cfg.PreserveWhitespace)
+	expected, err := parseExpectedHTMLFile(
+		expectedFile, cfg.matcherOptions(), cfg.PreserveWhitespace, cfg.HTMLFragmentContext,
+	)
 	if err != nil {
 		tb.Fatalf("testastic: %v", err)
 
 		return
 	}
 
-	actualNode, err := parseActualHTMLBytes(actualBytes)
+	actualNode, err := parseActualHTMLBytes(actualBytes, cfg.HTMLFragmentContext)
 	if err != nil {
 		tb.Fatalf("testastic: %v", err)
 
@@ -98,15 +112,18 @@ func toHTMLBytes(v any) ([]byte, error) {
 	return nil, fmt.Errorf("unsupported HTML value of type %T: %w", v, errUnsupportedHTMLType)
 }
 
-func createExpectedHTMLFile(path string, actual []byte, preserveWhitespace bool) error {
+func createExpectedHTMLFile(path string, actual []byte, cfg *config) error {
 	// Parse and re-render for consistent formatting
-	node, err := parseActualHTMLBytes(actual)
+	node, err := parseActualHTMLBytes(actual, cfg.HTMLFragmentContext)
 	if err != nil {
 		// If parsing fails, just write the raw content
 		return writeHTMLFile(path, actual)
 	}
 
-	formatted := renderHTML(node, htmlRenderOptions{preserveWhitespace: preserveWhitespace})
+	formatted := renderHTML(node, htmlRenderOptions{
+		preserveWhitespace: cfg.PreserveWhitespace,
+		rawTextRoot:        isRawTextFragmentContext(cfg.HTMLFragmentContext),
+	})
 
 	return writeHTMLFile(path, []byte(formatted))
 }
@@ -123,6 +140,7 @@ func updateExpectedHTMLFile(path string, expectedRoot, actualNode *htmlNode, cfg
 	formatted := renderHTML(merged, htmlRenderOptions{
 		preserveOriginal:   true,
 		preserveWhitespace: cfg.PreserveWhitespace,
+		rawTextRoot:        isRawTextFragmentContext(cfg.HTMLFragmentContext),
 	})
 
 	return writeHTMLFile(path, []byte(formatted))

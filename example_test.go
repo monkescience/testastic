@@ -393,6 +393,31 @@ func ExampleAssertHTML() {
 	// Output: passed: true
 }
 
+func ExampleHTMLFragment() {
+	t := new(testing.T)
+
+	dir, err := os.MkdirTemp("", "testastic-example-*")
+	if err != nil {
+		panic(err)
+	}
+
+	defer func() { _ = os.RemoveAll(dir) }()
+
+	expectedFile := filepath.Join(dir, "row.expected.html")
+
+	err = os.WriteFile(expectedFile, []byte(`<tr><td>{{anyString}}</td><td>Active</td></tr>`), 0o600)
+	if err != nil {
+		panic(err)
+	}
+
+	actual := `<tr><td>Alice</td><td>Active</td></tr>`
+
+	testastic.AssertHTML(t, expectedFile, actual, testastic.HTMLFragment("tbody"))
+
+	fmt.Println("passed:", !t.Failed())
+	// Output: passed: true
+}
+
 func ExampleAssertFile() {
 	t := new(testing.T)
 

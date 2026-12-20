@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 )
 
 type htmlNodeType string
@@ -59,15 +60,17 @@ type htmlForeignFrame struct {
 	mathText  bool
 }
 
-type htmlMatcherPreparer struct{}
+type htmlMatcherPreparer struct {
+	fragmentContext string
+}
 
 type htmlParseContext struct {
 	program            *matcherProgram
 	preserveWhitespace bool
 }
 
-func (htmlMatcherPreparer) prepare(source string, opts matcherCompileOptions) (preparedMatcherSource, error) {
-	values, err := parseHTMLValues(source)
+func (p htmlMatcherPreparer) prepare(source string, opts matcherCompileOptions) (preparedMatcherSource, error) {
+	values, err := parseHTMLValues(source, p.fragmentContext)
 	if err != nil {
 		return preparedMatcherSource{}, fmt.Errorf("parse HTML literals: %w", err)
 	}
@@ -79,7 +82,7 @@ func (htmlMatcherPreparer) prepare(source string, opts matcherCompileOptions) (p
 		matcherSourceRules{openDelim: openDelim, closeDelim: closeDelim},
 		rawMatcherPlaceholder,
 	)
-	decodeSingleQuotedHTMLAttributeSites(source, sites, openDelim, closeDelim)
+	decodeSingleQuotedHTMLAttributeSites(source, sites, openDelim, closeDelim, p.fragmentContext)
 
 	return preparedMatcherSource{
 		source:           source,
@@ -106,14 +109,14 @@ func decodeSingleQuotedHTMLMatcher(text string) string {
 }
 
 func decodeSingleQuotedHTMLAttributeSites(
-	source string, sites []matcherSourceSite, openDelim, closeDelim string,
+	source string, sites []matcherSourceSite, openDelim, closeDelim, fragmentContext string,
 ) {
 	if !anyHTMLSiteContains(sites, htmlEncodedApostropheSuffix) {
 		return
 	}
 
 	probed, probes := buildHTMLMatcherProbeSource(source, sites)
-	singleQuoted := classifySingleQuotedHTMLAttributeProbes(probed, probes)
+	singleQuoted := classifySingleQuotedHTMLAttributeProbes(probed, probes, fragmentContext)
 
 	for index := range sites {
 		if !singleQuoted[probes[index]] {
@@ -164,9 +167,17 @@ func buildHTMLMatcherProbeSource(source string, sites []matcherSourceSite) (stri
 	return probed.String(), probes
 }
 
-func classifySingleQuotedHTMLAttributeProbes(probed string, probes []string) map[string]bool {
+func classifySingleQuotedHTMLAttributeProbes(
+	probed string, probes []string, fragmentContext string,
+) map[string]bool {
 	singleQuoted := make(map[string]bool, len(probes))
-	tokenizer := html.NewTokenizer(strings.NewReader(probed))
+
+	var tokenizer *html.Tokenizer
+	if fragmentContext != "" {
+		tokenizer = html.NewTokenizerFragment(strings.NewReader(probed), fragmentContext)
+	} else {
+		tokenizer = html.NewTokenizer(strings.NewReader(probed))
+	}
 
 	var stack []htmlForeignFrame
 
@@ -445,14 +456,14 @@ func isHTMLAttrSpace(b byte) bool {
 
 // parseExpectedHTMLFile reads and parses an expected HTML file, replacing template expressions with matchers.
 func parseExpectedHTMLFile(
-	path string, opts matcherCompileOptions, preserveWhitespace bool,
+	path string, opts matcherCompileOptions, preserveWhitespace bool, fragmentContext string,
 ) (*expectedHTML, error) {
 	content, err := os.ReadFile(path) //nolint:gosec // Path is controlled by test code.
 	if err != nil {
 		return nil, fmt.Errorf("failed to read expected HTML file: %w", err)
 	}
 
-	expected, err := parseExpectedHTMLString(string(content), opts, preserveWhitespace)
+	expected, err := parseExpectedHTMLString(string(content), opts, preserveWhitespace, fragmentContext)
 	if err != nil {
 		_, isCompileError := errors.AsType[*matcherCompileError](err)
 		if !isCompileError {
@@ -474,9 +485,9 @@ func parseExpectedHTMLFile(
 }
 
 func parseExpectedHTMLString(
-	content string, opts matcherCompileOptions, preserveWhitespace bool,
+	content string, opts matcherCompileOptions, preserveWhitespace bool, fragmentContext string,
 ) (*expectedHTML, error) {
-	program, err := compileMatcherProgram(content, htmlMatcherPreparer{}, opts)
+	program, err := compileMatcherProgram(content, htmlMatcherPreparer{fragmentContext: fragmentContext}, opts)
 	if err != nil {
 		_, isCompileError := errors.AsType[*matcherCompileError](err)
 		if !isCompileError {
@@ -486,15 +497,12 @@ func parseExpectedHTMLString(
 		return nil, err
 	}
 
-	doc, err := html.Parse(strings.NewReader(program.sourceForParser()))
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse expected HTML: %w", err)
-	}
-
-	root, err := convertTohtmlNode(doc, htmlParseContext{
+	ctx := htmlParseContext{
 		program:            &program,
 		preserveWhitespace: preserveWhitespace,
-	}, "")
+	}
+
+	root, err := parseHTMLNodeTree(program.sourceForParser(), ctx, fragmentContext, "failed to parse expected HTML")
 	if err != nil {
 		return nil, err
 	}
@@ -502,12 +510,35 @@ func parseExpectedHTMLString(
 	return &expectedHTML{Root: root, Raw: program.original}, nil
 }
 
-func parseHTMLValues(content string) ([]string, error) {
-	doc, err := html.Parse(strings.NewReader(content))
-	if err != nil {
-		return nil, fmt.Errorf("parse HTML values: %w", err)
+func parseHTMLNodeTree(
+	source string, ctx htmlParseContext, fragmentContext, errPrefix string,
+) (*htmlNode, error) {
+	if fragmentContext != "" {
+		nodes, err := html.ParseFragment(strings.NewReader(source), htmlFragmentContextNode(fragmentContext))
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", errPrefix, err)
+		}
+
+		return convertFragmentTohtmlNode(nodes, ctx)
 	}
 
+	doc, err := html.Parse(strings.NewReader(source))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", errPrefix, err)
+	}
+
+	return convertTohtmlNode(doc, ctx, "")
+}
+
+func htmlFragmentContextNode(tag string) *html.Node {
+	return &html.Node{
+		Type:     html.ElementNode,
+		DataAtom: atom.Lookup([]byte(tag)),
+		Data:     tag,
+	}
+}
+
+func parseHTMLValues(content, fragmentContext string) ([]string, error) {
 	var values []string
 
 	var collect func(*html.Node)
@@ -522,6 +553,24 @@ func parseHTMLValues(content string) ([]string, error) {
 		for child := node.FirstChild; child != nil; child = child.NextSibling {
 			collect(child)
 		}
+	}
+
+	if fragmentContext != "" {
+		nodes, err := html.ParseFragment(strings.NewReader(content), htmlFragmentContextNode(fragmentContext))
+		if err != nil {
+			return nil, fmt.Errorf("parse HTML values: %w", err)
+		}
+
+		for _, node := range nodes {
+			collect(node)
+		}
+
+		return values, nil
+	}
+
+	doc, err := html.Parse(strings.NewReader(content))
+	if err != nil {
+		return nil, fmt.Errorf("parse HTML values: %w", err)
 	}
 
 	collect(doc)
@@ -539,13 +588,30 @@ func containsHTMLValue(values []string, candidate string) bool {
 	return false
 }
 
-func parseActualHTMLBytes(data []byte) (*htmlNode, error) {
-	doc, err := html.Parse(strings.NewReader(string(data)))
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse actual HTML: %w", err)
+func parseActualHTMLBytes(data []byte, fragmentContext string) (*htmlNode, error) {
+	return parseHTMLNodeTree(string(data), htmlParseContext{}, fragmentContext, "failed to parse actual HTML")
+}
+
+func convertFragmentTohtmlNode(nodes []*html.Node, ctx htmlParseContext) (*htmlNode, error) {
+	root := &htmlNode{
+		Type: htmlElement,
+		Tag:  htmlDocumentTag,
+		Path: "",
 	}
 
-	return convertTohtmlNode(doc, htmlParseContext{}, "")
+	childCounts := make(map[string]int)
+	for _, node := range nodes {
+		childNode, err := convertChildTohtmlNode(node, ctx, "", childCounts)
+		if err != nil {
+			return nil, err
+		}
+
+		if childNode != nil {
+			root.Children = append(root.Children, childNode)
+		}
+	}
+
+	return root, nil
 }
 
 // convertTohtmlNode converts an html.Node to an htmlNode tree.

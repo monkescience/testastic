@@ -72,9 +72,20 @@
 //
 // # HTML-Specific Options
 //
+// By default, [AssertHTML] uses full-document HTML5 parsing
+// ([golang.org/x/net/html.Parse]). Partial snippets are wrapped in
+// <html><head></head><body>...</body></html> on missing-file creation and
+// updates, and bare context-dependent tags such as <tr>, <td>, <th>, <tbody>,
+// and <col> are stripped unless enclosed in their valid parent element (for
+// example, <table><tbody>...</tbody></table>). Pass [HTMLFragment] with a
+// parent context tag (such as "body", "tbody", "tr", or "select") to parse
+// partial snippets without synthetic document wrappers and preserve
+// context-dependent tags.
+//
 // Additional options are available for HTML comparison:
 //
 //	testastic.AssertHTML(t, expected, actual,
+//	    testastic.HTMLFragment("tbody"),                    // parse as fragment inside <tbody>
 //	    testastic.IgnoreHTMLComments(),                     // exclude comments
 //	    testastic.PreserveWhitespace(),                     // disable whitespace normalization
 //	    testastic.IgnoreChildOrder(),                       // order-insensitive globally
@@ -85,12 +96,14 @@
 //	    testastic.IgnoreAttributeAt("html > body > div@id"), // exclude attribute at path
 //	)
 //
-// [IgnoreAttributeAt] and [IgnoreChildOrderAt] match fully unindexed paths
-// (no [n] suffix on any segment) across all sibling elements of each tag,
-// while paths containing any [n] suffix (such as div[1]) match exact paths
-// only. [IgnoreElementAt] always matches exact paths only, where the first
-// sibling has no index suffix and later siblings use zero-based [1], [2], and
-// so on.
+// In fragment mode ([HTMLFragment]), HTML path options resolve from the
+// fragment root rather than html > body (for example, "tr > td" or
+// "tr[1]@data-id"). [IgnoreAttributeAt] and [IgnoreChildOrderAt] match fully
+// unindexed paths (no [n] suffix on any segment) across all sibling elements
+// of each tag, while paths containing any [n] suffix (such as div[1]) match
+// exact paths only. [IgnoreElementAt] always matches exact paths only, where
+// the first sibling has no index suffix and later siblings use zero-based [1],
+// [2], and so on.
 //
 // # Updating Expected Files
 //

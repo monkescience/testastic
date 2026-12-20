@@ -3549,3 +3549,567 @@ func TestAssertHTML_PreserveWhitespaceEnvUpdate(t *testing.T) {
 		}
 	})
 }
+
+func TestAssertHTML_HTMLFragment(t *testing.T) {
+	t.Parallel()
+
+	t.Run("tbody context preserves tr and td tags and rejects plain text", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an expected table-row fragment file
+		expectedFile := writeHTMLExpected(t, `<tr><td>Alice</td></tr>`)
+		mtPass := &mockT{}
+		mtFail := &mockT{}
+		mtDefault := &mockT{}
+
+		// when: comparing against matching row and plain text with HTMLFragment("tbody") and default AssertHTML
+		testastic.AssertHTML(mtPass, expectedFile, `<tr><td>Alice</td></tr>`, testastic.HTMLFragment("tbody"))
+		testastic.AssertHTML(mtFail, expectedFile, `Alice`, testastic.HTMLFragment("tbody"))
+		testastic.AssertHTML(mtDefault, expectedFile, `Alice`)
+
+		// then: tbody fragment passes on matching row, fails on plain text without document wrappers,
+		// and default stays full-document
+		if mtPass.failed {
+			t.Errorf("expected matching table row fragment to pass, got:\n%s", mtPass.message)
+		}
+
+		if !mtFail.failed || mtFail.fatal {
+			t.Fatalf("expected plain text to fail comparison under tbody fragment, got failed=%v fatal=%v",
+				mtFail.failed, mtFail.fatal)
+		}
+
+		if !strings.Contains(mtFail.message, "<tr>") || !strings.Contains(mtFail.message, "<td>Alice</td>") {
+			t.Errorf("expected diff to retain tr and td tags, got:\n%s", mtFail.message)
+		}
+
+		if strings.Contains(mtFail.message, "<html>") || strings.Contains(mtFail.message, "<body>") {
+			t.Errorf("expected fragment diff without synthetic document wrappers, got:\n%s", mtFail.message)
+		}
+
+		if mtDefault.failed {
+			t.Errorf("expected default full-document AssertHTML behavior to remain unchanged, got:\n%s",
+				mtDefault.message)
+		}
+	})
+
+	t.Run("supports common and custom context tags", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected fragment files for several parent element contexts
+		cases := []struct {
+			name       string
+			contextTag string
+			expected   string
+			matching   string
+			mismatch   string
+		}{
+			{
+				name:       "uppercase TBODY context",
+				contextTag: "TBODY",
+				expected:   `<tr><td>Alice</td></tr><tr><td>Bob</td></tr>`,
+				matching:   "<tr>\n  <td>Alice</td>\n</tr>\n<tr>\n  <td>Bob</td>\n</tr>",
+				mismatch:   `<tr><td>Alice</td></tr>`,
+			},
+			{
+				name:       "tr context for bare td cells",
+				contextTag: "tr",
+				expected:   `<td>Alice</td><td>30</td>`,
+				matching:   `<td>Alice</td><td>30</td>`,
+				mismatch:   `Alice30`,
+			},
+			{
+				name:       "select context for option elements",
+				contextTag: "select",
+				expected:   `<option value="1">One</option><option value="2">Two</option>`,
+				matching:   `<option value="1">One</option><option value="2">Two</option>`,
+				mismatch:   `OneTwo`,
+			},
+			{
+				name:       "ul context for list items",
+				contextTag: "ul",
+				expected:   `<li>First</li><li>Second</li>`,
+				matching:   `<li>First</li><li>Second</li>`,
+				mismatch:   `<li>First</li><li>Other</li>`,
+			},
+			{
+				name:       "body context for mixed text and elements",
+				contextTag: "body",
+				expected:   `Hello <strong>World</strong>!`,
+				matching:   `Hello <strong>World</strong>!`,
+				mismatch:   `Hello <em>World</em>!`,
+			},
+			{
+				name:       "custom element context",
+				contextTag: "my-card",
+				expected:   `<div class="title">Card</div>`,
+				matching:   `<div class="title">Card</div>`,
+				mismatch:   `<div class="title">Other</div>`,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				// given: an expected fragment file for this context
+				path := writeHTMLExpected(t, tc.expected)
+				mtPass := &mockT{}
+				mtFail := &mockT{}
+
+				// when: asserting matching and mismatching actual HTML with HTMLFragment
+				testastic.AssertHTML(mtPass, path, tc.matching, testastic.HTMLFragment(tc.contextTag))
+				testastic.AssertHTML(mtFail, path, tc.mismatch, testastic.HTMLFragment(tc.contextTag))
+
+				// then: matching passes and mismatch fails without synthetic html/body wrappers
+				if mtPass.failed {
+					t.Errorf("expected match to pass, got:\n%s", mtPass.message)
+				}
+
+				if !mtFail.failed {
+					t.Error("expected mismatch to fail")
+				}
+
+				if strings.Contains(mtFail.message, "<html>") || strings.Contains(mtFail.message, "<body>") {
+					t.Errorf("expected no synthetic document wrapper in diff:\n%s", mtFail.message)
+				}
+			})
+		}
+	})
+
+	t.Run("empty and whitespace-only fragments respect PreserveWhitespace", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an empty expected fragment file
+		path := writeHTMLExpected(t, "")
+		mtNormalized := &mockT{}
+		mtPreserved := &mockT{}
+
+		// when: comparing whitespace-only actual input with and without PreserveWhitespace
+		testastic.AssertHTML(mtNormalized, path, "   \n\t  ", testastic.HTMLFragment("body"))
+		testastic.AssertHTML(mtPreserved, path, "   \n\t  ",
+			testastic.HTMLFragment("body"),
+			testastic.PreserveWhitespace(),
+		)
+
+		// then: normalized comparison passes while PreserveWhitespace fails
+		if mtNormalized.failed {
+			t.Errorf("expected whitespace-only fragment to match empty fragment by default, got:\n%s",
+				mtNormalized.message)
+		}
+
+		if !mtPreserved.failed {
+			t.Error("expected whitespace-only fragment to fail against empty fragment with PreserveWhitespace")
+		}
+	})
+
+	t.Run("RequireHTML works with HTMLFragment", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an expected table-row fragment file
+		path := writeHTMLExpected(t, `<tr><td>Alice</td></tr>`)
+		mtPass := &mockT{}
+		mtFail := &mockT{}
+
+		// when: calling RequireHTML with matching row and mismatched text
+		testastic.RequireHTML(mtPass, path, `<tr><td>Alice</td></tr>`, testastic.HTMLFragment("tbody"))
+		testastic.RequireHTML(mtFail, path, `Alice`, testastic.HTMLFragment("tbody"))
+
+		// then: matching passes and mismatch fails fatally
+		if mtPass.failed {
+			t.Errorf("expected RequireHTML with HTMLFragment to pass, got:\n%s", mtPass.message)
+		}
+
+		if !mtFail.fatal {
+			t.Errorf("expected RequireHTML mismatch with HTMLFragment to fail fatally, got failed=%v", mtFail.failed)
+		}
+	})
+
+	t.Run("matchers, custom matchers, custom delimiters, and DisableMatchers work inside fragments", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected fragments exercising built-in, embedded, attribute, single-quoted, comment, and literal matchers
+		rowPath := writeHTMLExpected(
+			t,
+			`<tr data-id="{{anyUUID}}" data-status='{{oneOf "active" "pending"}}' `+
+				`data-literal="__TESTASTIC_HTML_MATCHER_0__">`+
+				`<!-- row {{anyInt}} --><td>User: {{anyString}}</td><td>{{ignore}}</td></tr>`,
+		)
+		actualRow := `<tr data-id="550e8400-e29b-41d4-a716-446655440000" data-status="active" ` +
+			`data-literal="__TESTASTIC_HTML_MATCHER_0__">` +
+			`<!-- row 7 --><td>User: Alice</td><td>anything</td></tr>`
+
+		customPath := writeHTMLExpected(t, `<tr><td>{{customTag}}</td></tr>`)
+		delimPath := writeHTMLExpected(t, `<div>{{.Literal}} [[anyInt]]</div>`)
+		disabledPath := writeHTMLExpected(t, `<div>{{anyString}}</div>`)
+
+		var calls atomic.Int32
+
+		customOpt := testastic.WithMatcher("customTag", func(_ string) (testastic.Matcher, error) {
+			return architectureHTMLExactMatcher{want: "ok", calls: &calls}, nil
+		})
+
+		// when: asserting each fragment scenario
+		mtRow := &mockT{}
+		testastic.AssertHTML(mtRow, rowPath, actualRow, testastic.HTMLFragment("tbody"))
+
+		mtCustom := &mockT{}
+		testastic.AssertHTML(mtCustom, customPath, `<tr><td>ok</td></tr>`,
+			testastic.HTMLFragment("tbody"), customOpt)
+
+		mtDelim := &mockT{}
+		testastic.AssertHTML(mtDelim, delimPath, `<div>{{.Literal}} 42</div>`,
+			testastic.HTMLFragment("body"), testastic.WithDelimiters("[[", "]]"))
+
+		mtDisabledPass := &mockT{}
+		testastic.AssertHTML(mtDisabledPass, disabledPath, `<div>{{anyString}}</div>`,
+			testastic.HTMLFragment("body"), testastic.DisableMatchers())
+
+		mtDisabledFail := &mockT{}
+		testastic.AssertHTML(mtDisabledFail, disabledPath, `<div>hello</div>`,
+			testastic.HTMLFragment("body"), testastic.DisableMatchers())
+
+		// then: all matching fragment assertions pass and literal mismatch fails
+		if mtRow.failed {
+			t.Errorf("expected fragment matchers to pass, got:\n%s", mtRow.message)
+		}
+
+		if mtCustom.failed || calls.Load() != 1 {
+			t.Errorf("expected custom matcher in fragment to pass with 1 call, got failed=%v calls=%d:\n%s",
+				mtCustom.failed, calls.Load(), mtCustom.message)
+		}
+
+		if mtDelim.failed {
+			t.Errorf("expected custom delimiters in fragment to pass, got:\n%s", mtDelim.message)
+		}
+
+		if mtDisabledPass.failed {
+			t.Errorf("expected DisableMatchers literal fragment to pass, got:\n%s", mtDisabledPass.message)
+		}
+
+		if !mtDisabledFail.failed {
+			t.Error("expected DisableMatchers to reject non-literal value in fragment")
+		}
+	})
+
+	t.Run("HTML path and ignore options resolve from fragment root", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected fragments with sibling rows, attributes, comments, and ignored elements
+		rowsPath := writeHTMLExpected(
+			t,
+			`<!-- note --><tr data-id="1" data-tmp="a"><td>A</td><td>B</td></tr>`+
+				`<tr data-id="2" data-tmp="b"><td>C</td><td>D</td></tr><script>old()</script>`,
+		)
+
+		// when: asserting with fragment-root paths and HTML ignore options
+		mtAll := &mockT{}
+		testastic.AssertHTML(
+			mtAll,
+			rowsPath,
+			`<tr data-id="10" data-tmp="x"><td>B</td><td>A</td></tr>`+
+				`<tr data-id="20" data-tmp="y"><td>D</td><td>C</td></tr><script>new()</script>`,
+			testastic.HTMLFragment("tbody"),
+			testastic.IgnoreHTMLComments(),
+			testastic.IgnoreElements("script"),
+			testastic.IgnoreAttributes("data-tmp"),
+			testastic.IgnoreAttributeAt("tr@data-id"),
+			testastic.IgnoreChildOrderAt("tr"),
+		)
+
+		mtIndexedAttrPass := &mockT{}
+		testastic.AssertHTML(
+			mtIndexedAttrPass,
+			rowsPath,
+			`<!-- note --><tr data-id="1" data-tmp="a"><td>A</td><td>B</td></tr>`+
+				`<tr data-id="99" data-tmp="b"><td>C</td><td>D</td></tr><script>old()</script>`,
+			testastic.HTMLFragment("tbody"),
+			testastic.IgnoreAttributeAt("tr[1]@data-id"),
+		)
+
+		mtIndexedAttrFail := &mockT{}
+		testastic.AssertHTML(
+			mtIndexedAttrFail,
+			rowsPath,
+			`<!-- note --><tr data-id="99" data-tmp="a"><td>A</td><td>B</td></tr>`+
+				`<tr data-id="2" data-tmp="b"><td>C</td><td>D</td></tr><script>old()</script>`,
+			testastic.HTMLFragment("tbody"),
+			testastic.IgnoreAttributeAt("tr[1]@data-id"),
+		)
+
+		mtIndexedElemPass := &mockT{}
+		testastic.AssertHTML(
+			mtIndexedElemPass,
+			rowsPath,
+			`<!-- note --><tr data-id="1" data-tmp="a"><td>A</td><td>B</td></tr>`+
+				`<tr data-id="changed" data-tmp="changed"><td>X</td><td>Y</td></tr><script>old()</script>`,
+			testastic.HTMLFragment("tbody"),
+			testastic.IgnoreElementAt("tr[1]"),
+		)
+
+		mtIndexedElemFail := &mockT{}
+		testastic.AssertHTML(
+			mtIndexedElemFail,
+			rowsPath,
+			`<!-- note --><tr data-id="1" data-tmp="a"><td>A</td><td>B</td></tr>`+
+				`<tr data-id="changed" data-tmp="b"><td>C</td><td>D</td></tr><script>old()</script>`,
+			testastic.HTMLFragment("tbody"),
+			testastic.IgnoreElementAt("tr"),
+		)
+
+		listPath := writeHTMLExpected(t, `<li>first</li><li>second</li>`)
+		mtTopOrder := &mockT{}
+		testastic.AssertHTML(mtTopOrder, listPath, `<li>second</li><li>first</li>`,
+			testastic.HTMLFragment("ul"),
+			testastic.IgnoreChildOrder(),
+		)
+
+		// then: unindexed and indexed fragment paths and global child order behave consistently
+		if mtAll.failed {
+			t.Errorf("expected combined fragment options to pass, got:\n%s", mtAll.message)
+		}
+
+		if mtIndexedAttrPass.failed {
+			t.Errorf("expected IgnoreAttributeAt(tr[1]@data-id) to pass, got:\n%s", mtIndexedAttrPass.message)
+		}
+
+		if !mtIndexedAttrFail.failed {
+			t.Error("expected IgnoreAttributeAt(tr[1]@data-id) not to ignore first tr")
+		}
+
+		if mtIndexedElemPass.failed {
+			t.Errorf("expected IgnoreElementAt(tr[1]) to pass, got:\n%s", mtIndexedElemPass.message)
+		}
+
+		if !mtIndexedElemFail.failed {
+			t.Error("expected IgnoreElementAt(tr) not to ignore second tr")
+		}
+
+		if mtTopOrder.failed {
+			t.Errorf("expected IgnoreChildOrder on top-level fragment siblings to pass, got:\n%s", mtTopOrder.message)
+		}
+	})
+
+	t.Run("missing-file creation and Update write fragments without html/head/body wrappers", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a missing snippet path and an existing fragment file with passing and failing matchers
+		dir := t.TempDir()
+		createdDivPath := filepath.Join(dir, "created_div.html")
+		createdRowPath := filepath.Join(dir, "created_row.html")
+		updatedPath := filepath.Join(dir, "updated_row.html")
+		writeTestFile(
+			t,
+			updatedPath,
+			`<tr data-id="{{anyUUID}}" data-status='{{oneOf "active" "draft"}}'>`+
+				`<td>{{anyInt}}</td><td>Alice</td><td>{{ignore}}</td></tr>`,
+		)
+
+		actualRow := `<tr data-id="550e8400-e29b-41d4-a716-446655440000" data-status="active">` +
+			`<td>not-an-int</td><td>Bob</td><td>secret</td></tr>`
+
+		// when: creating missing files and updating the existing fragment with Update()
+		mtCreateDiv := &mockT{}
+		testastic.AssertHTML(mtCreateDiv, createdDivPath, `<div class="card"><span>Hello</span></div>`,
+			testastic.HTMLFragment("body"), testastic.Update())
+
+		mtCreateRow := &mockT{}
+		testastic.AssertHTML(mtCreateRow, createdRowPath, `<tr><td>Alice</td></tr>`,
+			testastic.HTMLFragment("tbody"), testastic.Update())
+
+		mtUpdate := &mockT{}
+		testastic.AssertHTML(mtUpdate, updatedPath, actualRow,
+			testastic.HTMLFragment("tbody"), testastic.Update())
+
+		// then: files contain clean fragments without html/head/body, preserve passing matchers, and re-assert cleanly
+		if mtCreateDiv.failed || mtCreateRow.failed || mtUpdate.failed {
+			t.Fatalf("unexpected create/update failure: div=%q row=%q update=%q",
+				mtCreateDiv.message, mtCreateRow.message, mtUpdate.message)
+		}
+
+		divBytes, err := os.ReadFile(createdDivPath)
+		if err != nil {
+			t.Fatalf("read created div file: %v", err)
+		}
+
+		wantDiv := "<div class=\"card\">\n  <span>Hello</span>\n</div>"
+		if string(divBytes) != wantDiv {
+			t.Errorf("expected created div fragment %q, got %q", wantDiv, string(divBytes))
+		}
+
+		rowBytes, err := os.ReadFile(createdRowPath)
+		if err != nil {
+			t.Fatalf("read created row file: %v", err)
+		}
+
+		wantRow := "<tr>\n  <td>Alice</td>\n</tr>"
+		if string(rowBytes) != wantRow {
+			t.Errorf("expected created row fragment %q, got %q", wantRow, string(rowBytes))
+		}
+
+		updatedBytes, err := os.ReadFile(updatedPath)
+		if err != nil {
+			t.Fatalf("read updated row file: %v", err)
+		}
+
+		wantUpdated := "<tr data-id=\"{{anyUUID}}\" data-status='{{oneOf \"active\" \"draft\"}}'>\n" +
+			"  <td>not-an-int</td>\n" +
+			"  <td>Bob</td>\n" +
+			"  <td>{{ignore}}</td>\n" +
+			"</tr>"
+		if string(updatedBytes) != wantUpdated {
+			t.Errorf("expected updated row fragment:\n%s\ngot:\n%s", wantUpdated, string(updatedBytes))
+		}
+
+		verifyUpdated := &mockT{}
+		testastic.AssertHTML(verifyUpdated, updatedPath, actualRow, testastic.HTMLFragment("tbody"))
+
+		if verifyUpdated.failed {
+			t.Errorf("follow-up assertion on updated fragment failed:\n%s", verifyUpdated.message)
+		}
+
+		verifyAlt := &mockT{}
+		testastic.AssertHTML(
+			verifyAlt,
+			updatedPath,
+			`<tr data-id="660e8400-e29b-41d4-a716-446655440000" data-status="draft">`+
+				`<td>not-an-int</td><td>Bob</td><td>different</td></tr>`,
+			testastic.HTMLFragment("tbody"),
+		)
+
+		if verifyAlt.failed {
+			t.Errorf("follow-up with alternative matcher values failed:\n%s", verifyAlt.message)
+		}
+	})
+
+	t.Run("PreserveWhitespace works with HTMLFragment for create, update, and diff", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a missing path and an existing fragment file with whitespace-sensitive markup
+		dir := t.TempDir()
+		createdPath := filepath.Join(dir, "created.html")
+		updatedPath := filepath.Join(dir, "updated.html")
+		writeTestFile(t, updatedPath, `<tr><td>a</td><td>b</td></tr>`)
+
+		actual := `<tr><td>a</td> <td>  b  </td></tr>`
+
+		// when: creating and updating with HTMLFragment and PreserveWhitespace
+		mtCreate := &mockT{}
+		testastic.AssertHTML(mtCreate, createdPath, actual,
+			testastic.HTMLFragment("tbody"), testastic.PreserveWhitespace(), testastic.Update())
+
+		mtUpdate := &mockT{}
+		testastic.AssertHTML(mtUpdate, updatedPath, actual,
+			testastic.HTMLFragment("tbody"), testastic.PreserveWhitespace(), testastic.Update())
+
+		// then: both files preserve exact fragment whitespace without document wrappers and re-assert cleanly
+		if mtCreate.failed || mtUpdate.failed {
+			t.Fatalf("unexpected failure: create=%q update=%q", mtCreate.message, mtUpdate.message)
+		}
+
+		for _, p := range []string{createdPath, updatedPath} {
+			got, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatalf("read %s: %v", p, err)
+			}
+
+			if string(got) != actual {
+				t.Errorf("%s: expected %q, got %q", p, actual, string(got))
+			}
+
+			verify := &mockT{}
+			testastic.AssertHTML(verify, p, actual,
+				testastic.HTMLFragment("tbody"), testastic.PreserveWhitespace())
+
+			if verify.failed {
+				t.Errorf("follow-up failed for %s:\n%s", p, verify.message)
+			}
+		}
+
+		mtDiff := &mockT{}
+		testastic.AssertHTML(mtDiff, updatedPath, `<tr><td>a</td><td>  b  </td></tr>`,
+			testastic.HTMLFragment("tbody"), testastic.PreserveWhitespace())
+
+		if !mtDiff.failed || strings.Contains(mtDiff.message, "<html>") {
+			t.Errorf("expected fragment whitespace diff without html wrapper, got failed=%v:\n%s",
+				mtDiff.failed, mtDiff.message)
+		}
+	})
+
+	t.Run("raw-text fragment contexts preserve special characters without entity escaping", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a missing golden file for a script fragment containing < and &
+		dir := t.TempDir()
+		scriptPath := filepath.Join(dir, "snippet.html")
+		actual := `if (a < b && c > d) { console.log("ok"); }`
+
+		// when: creating the fragment with HTMLFragment("script") and re-asserting
+		mtCreate := &mockT{}
+		testastic.AssertHTML(mtCreate, scriptPath, actual,
+			testastic.HTMLFragment("script"), testastic.Update())
+
+		verify := &mockT{}
+		testastic.AssertHTML(verify, scriptPath, actual, testastic.HTMLFragment("script"))
+
+		// then: the file stores unescaped script text and re-asserts cleanly
+		if mtCreate.failed {
+			t.Fatalf("create failed: %s", mtCreate.message)
+		}
+
+		content, err := os.ReadFile(scriptPath)
+		if err != nil {
+			t.Fatalf("read script fragment: %v", err)
+		}
+
+		if string(content) != actual {
+			t.Errorf("expected raw script fragment %q, got %q", actual, string(content))
+		}
+
+		if verify.failed {
+			t.Errorf("re-assertion of script fragment failed:\n%s", verify.message)
+		}
+	})
+}
+
+func TestAssertHTML_HTMLFragmentEnvUpdate(t *testing.T) {
+	t.Run("TESTASTIC_UPDATE=true updates and creates fragments without document wrappers", func(t *testing.T) {
+		// given: TESTASTIC_UPDATE=true with an existing and a missing fragment file
+		t.Setenv("TESTASTIC_UPDATE", "true")
+
+		existingFile := writeHTMLExpected(t, `<option value="1">Old</option>`)
+		missingFile := filepath.Join(t.TempDir(), "missing.html")
+		actual := `<option value="1">One</option>`
+
+		// when: running AssertHTML with HTMLFragment("select")
+		mtUpdate := &mockT{}
+		testastic.AssertHTML(mtUpdate, existingFile, actual, testastic.HTMLFragment("select"))
+
+		mtCreate := &mockT{}
+		testastic.AssertHTML(mtCreate, missingFile, actual, testastic.HTMLFragment("select"))
+
+		// then: both files contain bare option fragments and pass immediate re-assertion
+		if mtUpdate.failed || mtCreate.failed {
+			t.Fatalf("unexpected env update failure: update=%q create=%q", mtUpdate.message, mtCreate.message)
+		}
+
+		t.Setenv("TESTASTIC_UPDATE", "")
+
+		for _, p := range []string{existingFile, missingFile} {
+			got, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatalf("read %s: %v", p, err)
+			}
+
+			if string(got) != actual {
+				t.Errorf("%s: expected %q, got %q", p, actual, string(got))
+			}
+
+			verify := &mockT{}
+			testastic.AssertHTML(verify, p, actual, testastic.HTMLFragment("select"))
+
+			if verify.failed {
+				t.Errorf("re-assertion failed for %s:\n%s", p, verify.message)
+			}
+		}
+	})
+}

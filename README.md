@@ -47,6 +47,22 @@ applies independently in every document.
 testastic.AssertHTML(t, "testdata/page.expected.html", renderedHTML)
 ```
 
+By default, `AssertHTML` parses both expected and actual inputs using
+full-document HTML5 parsing (`golang.org/x/net/html.Parse`). Partial snippets
+are wrapped in `<html><head></head><body>...</body></html>` when creating or
+updating golden files, and bare context-dependent tags such as `<tr>`, `<td>`,
+`<th>`, `<tbody>`, and `<col>` are stripped unless enclosed in their valid
+parent element (for example, `<table><tbody>...</tbody></table>`).
+
+For partial HTML snippets or components (such as `templ` or `htmx` partials),
+opt into fragment parsing with `HTMLFragment(contextTag)`:
+
+```go
+testastic.AssertHTML(t, "testdata/row.expected.html", rowHTML,
+    testastic.HTMLFragment("tbody"),
+)
+```
+
 ### Plain Text Files
 
 ```go
@@ -165,6 +181,7 @@ AssertJSON(t, expected, actual, Update())
 ### HTML-Specific Options
 
 ```go
+AssertHTML(t, expected, actual, HTMLFragment("tbody"))
 AssertHTML(t, expected, actual, IgnoreHTMLComments())
 AssertHTML(t, expected, actual, PreserveWhitespace())
 AssertHTML(t, expected, actual, IgnoreChildOrder())
@@ -179,6 +196,14 @@ HTML path options use `" > "` separators. The first sibling of a tag has no
 index suffix, and later siblings use zero-based `[1]`, `[2]`, and so on (for
 example, `div` for the first `<div>` and `div[1]` for the second):
 
+- `HTMLFragment(contextTag)` parses expected and actual inputs with
+  `html.ParseFragment` using `contextTag` as the parent element (for example,
+  `"body"`, `"div"`, `"tbody"`, `"tr"`, or `"select"`). Fragment tags are
+  preserved without synthetic `<html><head></head><body>...</body></html>`
+  wrappers during comparison, diffs, file creation, and golden-file updates.
+  HTML path options resolve from the fragment root (for example, `tr > td` or
+  `tr[1]@data-id`), and empty or invalid context tags fail the assertion
+  fatally.
 - `IgnoreAttributeAt` (`"path@attribute"`) and `IgnoreChildOrderAt` match fully
   unindexed paths (no `[n]` suffix on any segment) across all sibling elements
   of each tag, while paths containing any `[n]` suffix (such as

@@ -48,6 +48,7 @@ type htmlDiagnostic struct {
 	expected           *htmlNode
 	actual             *htmlNode
 	preserveWhitespace bool
+	rawTextRoot        bool
 }
 
 func compareHTMLTree(expected, actual *htmlNode, cfg *config) htmlComparison {
@@ -129,6 +130,7 @@ func (c htmlComparison) diagnostic() htmlDiagnostic {
 		expected:           exp,
 		actual:             act,
 		preserveWhitespace: c.config.PreserveWhitespace,
+		rawTextRoot:        isRawTextFragmentContext(c.config.HTMLFragmentContext),
 	}
 }
 
