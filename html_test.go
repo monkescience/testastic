@@ -3053,3 +3053,499 @@ func TestAssertHTML_UpdateAttributeMatcherQuoting(t *testing.T) {
 		}
 	})
 }
+
+func TestAssertHTML_PreserveWhitespaceDiff(t *testing.T) {
+	t.Parallel()
+
+	t.Run("inter-element whitespace mismatch shows visible diff markers", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected HTML without a space between adjacent inline elements
+		expectedFile := writeHTMLExpected(t, `<div><span>a</span><span>b</span></div>`)
+		mt := &mockT{}
+
+		// when: asserting actual HTML that inserts a space with PreserveWhitespace
+		testastic.AssertHTML(mt, expectedFile, `<div><span>a</span> <span>b</span></div>`,
+			testastic.PreserveWhitespace())
+
+		// then: the failure diff contains visible minus and plus lines for the whitespace difference
+		if !mt.failed {
+			t.Fatal("expected failure for inter-element whitespace mismatch")
+		}
+
+		wantDeleted := `- <html><head></head><body><div><span>a</span><span>b</span></div></body></html>`
+		wantAdded := `+ <html><head></head><body><div><span>a</span> <span>b</span></div></body></html>`
+
+		if !strings.Contains(mt.message, wantDeleted) || !strings.Contains(mt.message, wantAdded) {
+			t.Errorf("expected visible diff lines %q and %q, got:\n%s", wantDeleted, wantAdded, mt.message)
+		}
+	})
+
+	t.Run("RequireHTML inter-element whitespace mismatch shows visible diff markers", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected HTML with a space between adjacent inline elements
+		expectedFile := writeHTMLExpected(t, `<div><span>a</span> <span>b</span></div>`)
+		mt := &mockT{}
+
+		// when: requiring actual HTML that omits the space with PreserveWhitespace
+		testastic.RequireHTML(mt, expectedFile, `<div><span>a</span><span>b</span></div>`,
+			testastic.PreserveWhitespace())
+
+		// then: RequireHTML fails fatally with visible minus and plus diff markers
+		if !mt.failed || !mt.fatal {
+			t.Fatalf("expected fatal failure, got failed=%v fatal=%v", mt.failed, mt.fatal)
+		}
+
+		wantDeleted := `- <html><head></head><body><div><span>a</span> <span>b</span></div></body></html>`
+		wantAdded := `+ <html><head></head><body><div><span>a</span><span>b</span></div></body></html>`
+
+		if !strings.Contains(mt.message, wantDeleted) || !strings.Contains(mt.message, wantAdded) {
+			t.Errorf("expected visible diff lines %q and %q, got:\n%s", wantDeleted, wantAdded, mt.message)
+		}
+	})
+
+	t.Run("inline leading and trailing whitespace mismatch shows visible diff markers", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected HTML with untrimmed text inside single and multi-child elements
+		expectedFile := writeHTMLExpected(t, `<div><span> Hello </span><b>a</b>  mid  <b>b</b></div>`)
+		mt := &mockT{}
+
+		// when: asserting actual HTML with trimmed spaces using PreserveWhitespace
+		testastic.AssertHTML(mt, expectedFile, `<div><span>Hello</span><b>a</b> mid <b>b</b></div>`,
+			testastic.PreserveWhitespace())
+
+		// then: the failure diff shows the exact leading and trailing whitespace difference
+		if !mt.failed {
+			t.Fatal("expected failure for leading and trailing whitespace mismatch")
+		}
+
+		wantDeleted := `- <html><head></head><body><div><span> Hello </span><b>a</b>  mid  <b>b</b></div></body></html>`
+		wantAdded := `+ <html><head></head><body><div><span>Hello</span><b>a</b> mid <b>b</b></div></body></html>`
+
+		if !strings.Contains(mt.message, wantDeleted) || !strings.Contains(mt.message, wantAdded) {
+			t.Errorf("expected visible diff lines %q and %q, got:\n%s", wantDeleted, wantAdded, mt.message)
+		}
+	})
+
+	t.Run("preformatted leading and trailing whitespace mismatch shows visible diff markers", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected HTML containing a pre block with indented lines and trailing spaces
+		expectedFile := writeHTMLExpected(t, "<pre>  alpha\n  beta  </pre>")
+		mt := &mockT{}
+
+		// when: asserting actual HTML with different indentation inside the pre block
+		testastic.AssertHTML(mt, expectedFile, "<pre>  alpha\nbeta</pre>",
+			testastic.PreserveWhitespace())
+
+		// then: the failure diff shows the differing preformatted line with minus and plus markers
+		if !mt.failed {
+			t.Fatal("expected failure for preformatted whitespace mismatch")
+		}
+
+		if !strings.Contains(mt.message, "-   beta  </pre></body></html>") ||
+			!strings.Contains(mt.message, "+ beta</pre></body></html>") {
+			t.Errorf("expected visible preformatted diff markers, got:\n%s", mt.message)
+		}
+	})
+
+	t.Run("ignored comment or element splitting text nodes shows visible diff markers", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected HTML whose ignored comment or element splits adjacent text nodes
+		commentSplitFile := writeHTMLExpected(t, `<div>a<!-- c -->b</div>`)
+		spaceSplitFile := writeHTMLExpected(t, `<div> <!-- c --> </div>`)
+		elementSplitFile := writeHTMLExpected(t, `<div>a<script>x</script>b</div>`)
+
+		// when: asserting against single-text-node actual HTML with PreserveWhitespace and ignore options
+		mtComment := &mockT{}
+		testastic.AssertHTML(mtComment, commentSplitFile, `<div>ab</div>`,
+			testastic.PreserveWhitespace(), testastic.IgnoreHTMLComments())
+
+		mtSpace := &mockT{}
+		testastic.AssertHTML(mtSpace, spaceSplitFile, `<div><!-- c -->  </div>`,
+			testastic.PreserveWhitespace(), testastic.IgnoreHTMLComments())
+
+		mtElement := &mockT{}
+		testastic.AssertHTML(mtElement, elementSplitFile, `<div>ab</div>`,
+			testastic.PreserveWhitespace(), testastic.IgnoreElements("script"))
+
+		// then: every failure diff surfaces the text-node boundary with visible minus and plus markers
+		if !mtComment.failed ||
+			!strings.Contains(mtComment.message, `-       "a"`) ||
+			!strings.Contains(mtComment.message, `-       "b"`) ||
+			!strings.Contains(mtComment.message, `+       "ab"`) {
+			t.Errorf("expected structured diff for comment-split text nodes, got:\n%s", mtComment.message)
+		}
+
+		if !mtSpace.failed ||
+			!strings.Contains(mtSpace.message, `-       " "`) ||
+			!strings.Contains(mtSpace.message, `+       "  "`) {
+			t.Errorf("expected structured diff for comment-split whitespace nodes, got:\n%s", mtSpace.message)
+		}
+
+		if !mtElement.failed ||
+			!strings.Contains(mtElement.message, `-       "a"`) ||
+			!strings.Contains(mtElement.message, `-       "b"`) ||
+			!strings.Contains(mtElement.message, `+       "ab"`) {
+			t.Errorf("expected structured diff for element-split text nodes, got:\n%s", mtElement.message)
+		}
+	})
+
+	t.Run("default diff without PreserveWhitespace keeps pretty-printed formatting", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected HTML without PreserveWhitespace enabled
+		expectedFile := writeHTMLExpected(t, `<div><span>old</span></div>`)
+		mt := &mockT{}
+
+		// when: asserting differing HTML using default options
+		testastic.AssertHTML(mt, expectedFile, `<div><span>new</span></div>`)
+
+		// then: the failure diff retains indented pretty-printed lines
+		if !mt.failed {
+			t.Fatal("expected failure for text mismatch")
+		}
+
+		if !strings.Contains(mt.message, "-       <span>old</span>") ||
+			!strings.Contains(mt.message, "+       <span>new</span>") {
+			t.Errorf("expected pretty-printed indented diff, got:\n%s", mt.message)
+		}
+	})
+}
+
+func TestAssertHTML_PreserveWhitespaceUpdate(t *testing.T) {
+	t.Parallel()
+
+	t.Run("Update preserves inter-element and inline whitespace for immediate re-assertion", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an expected HTML file whose whitespace differs from actual HTML
+		expectedFile := writeHTMLExpected(t, `<div><span>a</span><span>b</span><b>padded</b></div>`)
+		actual := `<div><span>a</span> <span>b</span><b>  padded  </b></div>`
+		mt := &mockT{}
+
+		// when: updating the golden file with PreserveWhitespace enabled
+		testastic.AssertHTML(mt, expectedFile, actual, testastic.PreserveWhitespace(), testastic.Update())
+
+		// then: the updated file contains exact whitespace without synthetic indentation and passes re-assertion
+		if mt.failed {
+			t.Fatalf("update failed: %s", mt.message)
+		}
+
+		content, err := os.ReadFile(expectedFile)
+		if err != nil {
+			t.Fatalf("failed to read updated file: %v", err)
+		}
+
+		want := `<html><head></head><body><div><span>a</span> <span>b</span><b>  padded  </b></div></body></html>`
+		if string(content) != want {
+			t.Errorf("expected updated HTML %q, got %q", want, string(content))
+		}
+
+		verify := &mockT{}
+		testastic.AssertHTML(verify, expectedFile, actual, testastic.PreserveWhitespace())
+
+		if verify.failed {
+			t.Errorf("follow-up AssertHTML with PreserveWhitespace failed:\n%s", verify.message)
+		}
+	})
+
+	t.Run("Update preserves leading newline inside preformatted elements", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an expected HTML file and actual HTML with a double leading newline inside pre
+		expectedFile := writeHTMLExpected(t, "<pre>old</pre>")
+		actual := "<pre>\n\n  indented\n</pre>"
+		mt := &mockT{}
+
+		// when: updating the golden file with PreserveWhitespace enabled
+		testastic.AssertHTML(mt, expectedFile, actual, testastic.PreserveWhitespace(), testastic.Update())
+
+		// then: immediate re-assertion passes and a single leading newline still fails
+		if mt.failed {
+			t.Fatalf("update failed: %s", mt.message)
+		}
+
+		verify := &mockT{}
+		testastic.AssertHTML(verify, expectedFile, actual, testastic.PreserveWhitespace())
+
+		if verify.failed {
+			t.Errorf("follow-up AssertHTML with PreserveWhitespace failed:\n%s", verify.message)
+		}
+
+		mismatch := &mockT{}
+		testastic.AssertHTML(mismatch, expectedFile, "<pre>\n  indented\n</pre>", testastic.PreserveWhitespace())
+
+		if !mismatch.failed {
+			t.Error("expected pre with one fewer leading newline to fail")
+		}
+	})
+
+	t.Run("missing-file creation preserves whitespace for immediate re-assertion", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a non-existent expected HTML file path and whitespace-sensitive actual HTML
+		expectedFile := filepath.Join(t.TempDir(), "created.html")
+		actual := `<!DOCTYPE html><html><head></head><body>` +
+			`<div><script>  const ok = 1 < 2;  </script><span>a</span><br> <span>b</span></div>` +
+			`</body></html><!-- after -->`
+		mt := &mockT{}
+
+		// when: creating the missing golden file with Update and PreserveWhitespace
+		testastic.AssertHTML(mt, expectedFile, actual, testastic.PreserveWhitespace(), testastic.Update())
+
+		// then: the created file matches the exact whitespace structure and passes immediate re-assertion
+		if mt.failed {
+			t.Fatalf("create failed: %s", mt.message)
+		}
+
+		content, err := os.ReadFile(expectedFile)
+		if err != nil {
+			t.Fatalf("failed to read created file: %v", err)
+		}
+
+		if string(content) != actual {
+			t.Errorf("expected created HTML %q, got %q", actual, string(content))
+		}
+
+		verify := &mockT{}
+		testastic.AssertHTML(verify, expectedFile, actual, testastic.PreserveWhitespace())
+
+		if verify.failed {
+			t.Errorf("follow-up AssertHTML after creation failed:\n%s", verify.message)
+		}
+	})
+
+	t.Run("matchers survive Update under PreserveWhitespace and re-assert cleanly", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected HTML with attribute, embedded text, whole text, and ignore matchers alongside significant spaces
+		expectedFile := writeHTMLExpected(
+			t,
+			`<div><span data-id="{{anyUUID}}">  prefix {{anyString}}  </span> `+
+				`<b>{{anyString}}</b> <i>{{ignore}}</i><span>old</span></div>`,
+		)
+		actual := `<div><span data-id="550e8400-e29b-41d4-a716-446655440000">  prefix hello  </span> ` +
+			`<b>value</b> <i>anything</i><span>new</span></div>`
+		mt := &mockT{}
+
+		// when: updating the golden file with PreserveWhitespace enabled
+		testastic.AssertHTML(mt, expectedFile, actual, testastic.PreserveWhitespace(), testastic.Update())
+
+		// then: matchers and significant whitespace are preserved and follow-up assertions behave accurately
+		if mt.failed {
+			t.Fatalf("update failed: %s", mt.message)
+		}
+
+		content, err := os.ReadFile(expectedFile)
+		if err != nil {
+			t.Fatalf("failed to read updated file: %v", err)
+		}
+
+		want := `<html><head></head><body><div><span data-id="{{anyUUID}}">  prefix {{anyString}}  </span> ` +
+			`<b>{{anyString}}</b> <i>{{ignore}}</i><span>new</span></div></body></html>`
+		if string(content) != want {
+			t.Errorf("expected updated HTML %q, got %q", want, string(content))
+		}
+
+		verifySame := &mockT{}
+		testastic.AssertHTML(verifySame, expectedFile, actual, testastic.PreserveWhitespace())
+
+		if verifySame.failed {
+			t.Errorf("follow-up with same actual failed:\n%s", verifySame.message)
+		}
+
+		verifyDifferent := &mockT{}
+		testastic.AssertHTML(
+			verifyDifferent,
+			expectedFile,
+			`<div><span data-id="660e8400-e29b-41d4-a716-446655440000">  prefix world  </span> `+
+				`<b>other</b> <i>ignored</i><span>new</span></div>`,
+			testastic.PreserveWhitespace(),
+		)
+
+		if verifyDifferent.failed {
+			t.Errorf("follow-up with alternative matcher values failed:\n%s", verifyDifferent.message)
+		}
+
+		verifyWhitespaceMismatch := &mockT{}
+		testastic.AssertHTML(
+			verifyWhitespaceMismatch,
+			expectedFile,
+			`<div><span data-id="660e8400-e29b-41d4-a716-446655440000">prefix world</span>`+
+				`<b>other</b> <i>ignored</i><span>new</span></div>`,
+			testastic.PreserveWhitespace(),
+		)
+
+		if !verifyWhitespaceMismatch.failed {
+			t.Error("expected whitespace mismatch against updated matcher golden file to fail")
+		}
+	})
+
+	t.Run("whitespace-padded text matchers keep surrounding whitespace across Compare and Update", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected HTML with whitespace-padded whole matchers, a pre block matcher, and a comment matcher
+		expectedFile := writeHTMLExpected(
+			t,
+			"<div><span>  {{anyString}}  </span><b>  {{anyUUID}}  </b><i>  {{ignore}}  </i>"+
+				"<pre>\n\n{{anyInt}}</pre><!-- {{anyUUID}} --><p>old</p></div>",
+		)
+		matchingActual := "<div><span>  hello  </span><b>  550e8400-e29b-41d4-a716-446655440000  </b>" +
+			"<i>  anything  </i><pre>\n\n42</pre><!-- 550e8400-e29b-41d4-a716-446655440000 --><p>old</p></div>"
+		updatedActual := "<div><span>  hello  </span><b>  550e8400-e29b-41d4-a716-446655440000  </b>" +
+			"<i>  anything  </i><pre>\n\n42</pre><!-- 550e8400-e29b-41d4-a716-446655440000 --><p>new</p></div>"
+
+		// when: asserting matching HTML, failing on missing whitespace, and updating the golden file
+		mtPass := &mockT{}
+		testastic.AssertHTML(mtPass, expectedFile, matchingActual, testastic.PreserveWhitespace())
+
+		mtFail := &mockT{}
+		testastic.AssertHTML(
+			mtFail,
+			expectedFile,
+			"<div><span>hello</span><b>550e8400-e29b-41d4-a716-446655440000</b>"+
+				"<i>anything</i><pre>\n42</pre><!-- 550e8400-e29b-41d4-a716-446655440000 --><p>old</p></div>",
+			testastic.PreserveWhitespace(),
+		)
+
+		mtUpdate := &mockT{}
+		testastic.AssertHTML(mtUpdate, expectedFile, updatedActual, testastic.PreserveWhitespace(), testastic.Update())
+
+		// then: exact surrounding whitespace is enforced on assert and preserved across Update
+		if mtPass.failed {
+			t.Errorf("expected whitespace-padded matchers to pass, got:\n%s", mtPass.message)
+		}
+
+		if !mtFail.failed || !strings.Contains(mtFail.message, "- ") || !strings.Contains(mtFail.message, "+ ") {
+			t.Errorf("expected missing whitespace around matchers to fail with diff markers, got:\n%s", mtFail.message)
+		}
+
+		if mtUpdate.failed {
+			t.Fatalf("update failed: %s", mtUpdate.message)
+		}
+
+		content, err := os.ReadFile(expectedFile)
+		if err != nil {
+			t.Fatalf("failed to read updated file: %v", err)
+		}
+
+		want := "<html><head></head><body><div><span>  {{anyString}}  </span><b>  {{anyUUID}}  </b>" +
+			"<i>  {{ignore}}  </i><pre>\n\n{{anyInt}}</pre><!--{{anyUUID}}--><p>new</p></div></body></html>"
+		if string(content) != want {
+			t.Errorf("expected updated HTML %q, got %q", want, string(content))
+		}
+
+		verifyAlt := &mockT{}
+		testastic.AssertHTML(
+			verifyAlt,
+			expectedFile,
+			"<div><span>  world  </span><b>  660e8400-e29b-41d4-a716-446655440000  </b>"+
+				"<i>  other  </i><pre>\n\n99</pre><!-- 660e8400-e29b-41d4-a716-446655440000 --><p>new</p></div>",
+			testastic.PreserveWhitespace(),
+		)
+
+		if verifyAlt.failed {
+			t.Errorf("follow-up with alternative whitespace-padded values failed:\n%s", verifyAlt.message)
+		}
+
+		verifyTrimmedFail := &mockT{}
+		testastic.AssertHTML(
+			verifyTrimmedFail,
+			expectedFile,
+			"<div><span>world</span><b>  660e8400-e29b-41d4-a716-446655440000  </b>"+
+				"<i>  other  </i><pre>\n\n99</pre><!-- 660e8400-e29b-41d4-a716-446655440000 --><p>new</p></div>",
+			testastic.PreserveWhitespace(),
+		)
+
+		if !verifyTrimmedFail.failed {
+			t.Error("expected trimmed actual text to fail against updated whitespace-padded matcher")
+		}
+
+		verifyPreFail := &mockT{}
+		testastic.AssertHTML(
+			verifyPreFail,
+			expectedFile,
+			"<div><span>  world  </span><b>  660e8400-e29b-41d4-a716-446655440000  </b>"+
+				"<i>  other  </i><pre>\n99</pre><!-- 660e8400-e29b-41d4-a716-446655440000 --><p>new</p></div>",
+			testastic.PreserveWhitespace(),
+		)
+
+		if !verifyPreFail.failed {
+			t.Error("expected pre missing leading newline to fail against updated pre matcher")
+		}
+	})
+
+	t.Run("default Update without PreserveWhitespace keeps pretty-printed formatting", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an expected HTML file updated without PreserveWhitespace
+		expectedFile := writeHTMLExpected(t, `<div><span>old</span></div>`)
+		mt := &mockT{}
+
+		// when: updating with default options
+		testastic.AssertHTML(mt, expectedFile, `<div><span>a</span> <span>b</span></div>`, testastic.Update())
+
+		// then: the updated golden file keeps indented multi-line pretty formatting
+		if mt.failed {
+			t.Fatalf("update failed: %s", mt.message)
+		}
+
+		content, err := os.ReadFile(expectedFile)
+		if err != nil {
+			t.Fatalf("failed to read updated file: %v", err)
+		}
+
+		want := "<html>\n  <head></head>\n  <body>\n    <div>\n" +
+			"      <span>a</span>\n      <span>b</span>\n    </div>\n  </body>\n</html>"
+		if string(content) != want {
+			t.Errorf("expected pretty-printed HTML %q, got %q", want, string(content))
+		}
+	})
+}
+
+func TestAssertHTML_PreserveWhitespaceEnvUpdate(t *testing.T) {
+	t.Run("TESTASTIC_UPDATE=true updates and creates whitespace-preserved golden files", func(t *testing.T) {
+		// given: TESTASTIC_UPDATE=true in the environment with an existing and a missing golden file
+		t.Setenv("TESTASTIC_UPDATE", "true")
+
+		existingFile := writeHTMLExpected(t, `<div><span>a</span><span>b</span></div>`)
+		missingFile := filepath.Join(t.TempDir(), "missing.html")
+		actual := `<div><span>a</span> <span>b</span></div>`
+
+		// when: running AssertHTML with PreserveWhitespace against both files
+		mtUpdate := &mockT{}
+		testastic.AssertHTML(mtUpdate, existingFile, actual, testastic.PreserveWhitespace())
+
+		mtCreate := &mockT{}
+		testastic.AssertHTML(mtCreate, missingFile, actual, testastic.PreserveWhitespace())
+
+		// then: both files are written in whitespace-preserving form and pass immediate re-assertion
+		if mtUpdate.failed {
+			t.Fatalf("env update failed: %s", mtUpdate.message)
+		}
+
+		if mtCreate.failed {
+			t.Fatalf("env create failed: %s", mtCreate.message)
+		}
+
+		t.Setenv("TESTASTIC_UPDATE", "")
+
+		verifyUpdate := &mockT{}
+		testastic.AssertHTML(verifyUpdate, existingFile, actual, testastic.PreserveWhitespace())
+
+		if verifyUpdate.failed {
+			t.Errorf("follow-up after env update failed:\n%s", verifyUpdate.message)
+		}
+
+		verifyCreate := &mockT{}
+		testastic.AssertHTML(verifyCreate, missingFile, actual, testastic.PreserveWhitespace())
+
+		if verifyCreate.failed {
+			t.Errorf("follow-up after env create failed:\n%s", verifyCreate.message)
+		}
+	})
+}

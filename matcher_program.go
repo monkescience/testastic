@@ -557,7 +557,19 @@ func (p matcherProgram) resolveSlice(value []any) ([]any, error) {
 }
 
 func (p matcherProgram) resolveString(value string) (any, error) {
-	if matcher := p.wholeMatcher(value); matcher != nil {
+	return p.resolveStringWithTrim(value, p.trimWholeMatcher)
+}
+
+func (p matcherProgram) resolveStringExact(value string) (any, error) {
+	if len(p.sites) == 0 {
+		return value, nil
+	}
+
+	return p.resolveStringWithTrim(value, false)
+}
+
+func (p matcherProgram) resolveStringWithTrim(value string, trimWhole bool) (any, error) {
+	if matcher := p.wholeMatcher(value, trimWhole); matcher != nil {
 		return matcher, nil
 	}
 
@@ -578,14 +590,14 @@ func (p matcherProgram) resolveString(value string) (any, error) {
 	return matcher, nil
 }
 
-func (p matcherProgram) wholeMatcher(value string) Matcher {
+func (p matcherProgram) wholeMatcher(value string, trimWhole bool) Matcher {
 	for _, site := range p.sites {
 		if value == site.placeholder {
 			return templateMatcher{Matcher: site.matcher, original: site.original}
 		}
 	}
 
-	if !p.trimWholeMatcher {
+	if !trimWhole {
 		return nil
 	}
 

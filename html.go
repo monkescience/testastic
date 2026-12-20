@@ -37,11 +37,14 @@ func AssertHTML(tb testing.TB, expectedFile string, actual any, opts ...Document
 		return
 	}
 
-	if handleMissingExpectedFile(tb, expectedFile, actualBytes, cfg.Update, createExpectedHTMLFile) {
+	createHTML := func(path string, actual []byte) error {
+		return createExpectedHTMLFile(path, actual, cfg.PreserveWhitespace)
+	}
+	if handleMissingExpectedFile(tb, expectedFile, actualBytes, cfg.Update, createHTML) {
 		return
 	}
 
-	expected, err := parseExpectedHTMLFile(expectedFile, cfg.matcherOptions())
+	expected, err := parseExpectedHTMLFile(expectedFile, cfg.matcherOptions(), cfg.PreserveWhitespace)
 	if err != nil {
 		tb.Fatalf("testastic: %v", err)
 
@@ -95,7 +98,7 @@ func toHTMLBytes(v any) ([]byte, error) {
 	return nil, fmt.Errorf("unsupported HTML value of type %T: %w", v, errUnsupportedHTMLType)
 }
 
-func createExpectedHTMLFile(path string, actual []byte) error {
+func createExpectedHTMLFile(path string, actual []byte, preserveWhitespace bool) error {
 	// Parse and re-render for consistent formatting
 	node, err := parseActualHTMLBytes(actual)
 	if err != nil {
@@ -103,7 +106,7 @@ func createExpectedHTMLFile(path string, actual []byte) error {
 		return writeHTMLFile(path, actual)
 	}
 
-	formatted := renderPrettyHTML(node, 0)
+	formatted := renderHTML(node, htmlRenderOptions{preserveWhitespace: preserveWhitespace})
 
 	return writeHTMLFile(path, []byte(formatted))
 }
@@ -117,7 +120,10 @@ func updateExpectedHTMLFile(path string, expectedRoot, actualNode *htmlNode, cfg
 	}
 
 	merged := restoreHTMLMatchers(expectedRoot, actualNode, pathRoot, cfg)
-	formatted := renderPrettyHTMLForUpdate(merged, 0)
+	formatted := renderHTML(merged, htmlRenderOptions{
+		preserveOriginal:   true,
+		preserveWhitespace: cfg.PreserveWhitespace,
+	})
 
 	return writeHTMLFile(path, []byte(formatted))
 }
@@ -209,12 +215,16 @@ func restoreHTMLAttrMatchers(expected, actual map[string]any) map[string]any {
 }
 
 func restoreHTMLChildMatchers(expected, actual []*htmlNode, path string, cfg *config) []*htmlNode {
-	actRender := filterHTMLRenderChildren(actual)
+	actRender := actual
+	if !cfg.PreserveWhitespace {
+		actRender = filterHTMLRenderChildren(actual)
+	}
+
 	if len(actRender) == 0 {
 		return actual
 	}
 
-	expSig := filterSignificantChildren(filterHTMLRenderChildren(expected), cfg)
+	expSig := filterSignificantChildren(expected, cfg)
 	if len(expSig) == 0 {
 		return actRender
 	}

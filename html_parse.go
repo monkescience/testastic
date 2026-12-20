@@ -61,6 +61,11 @@ type htmlForeignFrame struct {
 
 type htmlMatcherPreparer struct{}
 
+type htmlParseContext struct {
+	program            *matcherProgram
+	preserveWhitespace bool
+}
+
 func (htmlMatcherPreparer) prepare(source string, opts matcherCompileOptions) (preparedMatcherSource, error) {
 	values, err := parseHTMLValues(source)
 	if err != nil {
@@ -439,13 +444,15 @@ func isHTMLAttrSpace(b byte) bool {
 }
 
 // parseExpectedHTMLFile reads and parses an expected HTML file, replacing template expressions with matchers.
-func parseExpectedHTMLFile(path string, opts matcherCompileOptions) (*expectedHTML, error) {
+func parseExpectedHTMLFile(
+	path string, opts matcherCompileOptions, preserveWhitespace bool,
+) (*expectedHTML, error) {
 	content, err := os.ReadFile(path) //nolint:gosec // Path is controlled by test code.
 	if err != nil {
 		return nil, fmt.Errorf("failed to read expected HTML file: %w", err)
 	}
 
-	expected, err := parseExpectedHTMLString(string(content), opts)
+	expected, err := parseExpectedHTMLString(string(content), opts, preserveWhitespace)
 	if err != nil {
 		_, isCompileError := errors.AsType[*matcherCompileError](err)
 		if !isCompileError {
@@ -466,7 +473,9 @@ func parseExpectedHTMLFile(path string, opts matcherCompileOptions) (*expectedHT
 	return expected, nil
 }
 
-func parseExpectedHTMLString(content string, opts matcherCompileOptions) (*expectedHTML, error) {
+func parseExpectedHTMLString(
+	content string, opts matcherCompileOptions, preserveWhitespace bool,
+) (*expectedHTML, error) {
 	program, err := compileMatcherProgram(content, htmlMatcherPreparer{}, opts)
 	if err != nil {
 		_, isCompileError := errors.AsType[*matcherCompileError](err)
@@ -482,7 +491,10 @@ func parseExpectedHTMLString(content string, opts matcherCompileOptions) (*expec
 		return nil, fmt.Errorf("failed to parse expected HTML: %w", err)
 	}
 
-	root, err := convertTohtmlNode(doc, &program, "")
+	root, err := convertTohtmlNode(doc, htmlParseContext{
+		program:            &program,
+		preserveWhitespace: preserveWhitespace,
+	}, "")
 	if err != nil {
 		return nil, err
 	}
@@ -533,25 +545,25 @@ func parseActualHTMLBytes(data []byte) (*htmlNode, error) {
 		return nil, fmt.Errorf("failed to parse actual HTML: %w", err)
 	}
 
-	return convertTohtmlNode(doc, nil, "")
+	return convertTohtmlNode(doc, htmlParseContext{}, "")
 }
 
 // convertTohtmlNode converts an html.Node to an htmlNode tree.
 //
 //nolint:nilnil // DOM conversion ignores unsupported node types with a nil node.
-func convertTohtmlNode(n *html.Node, program *matcherProgram, parentPath string) (*htmlNode, error) {
+func convertTohtmlNode(n *html.Node, ctx htmlParseContext, parentPath string) (*htmlNode, error) {
 	if n == nil {
 		return nil, nil
 	}
 
 	switch n.Type { //nolint:exhaustive // Only handling relevant node types.
 	case html.ElementNode:
-		return convertElementTohtmlNode(n, program, buildElementPath(parentPath, n.Data))
+		return convertElementTohtmlNode(n, ctx, buildElementPath(parentPath, n.Data))
 
 	case html.TextNode:
 		text := n.Data
 
-		resolved, err := resolveHTMLValue(text, program)
+		resolved, err := resolveHTMLTextValue(text, ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -563,7 +575,7 @@ func convertTohtmlNode(n *html.Node, program *matcherProgram, parentPath string)
 		}, nil
 
 	case html.CommentNode:
-		resolved, err := resolveHTMLValue(n.Data, program)
+		resolved, err := resolveHTMLValue(n.Data, ctx.program)
 		if err != nil {
 			return nil, err
 		}
@@ -582,14 +594,14 @@ func convertTohtmlNode(n *html.Node, program *matcherProgram, parentPath string)
 		}, nil
 
 	case html.DocumentNode:
-		return convertDocumentTohtmlNode(n, program)
+		return convertDocumentTohtmlNode(n, ctx)
 
 	default:
 		return nil, nil
 	}
 }
 
-func convertElementTohtmlNode(n *html.Node, program *matcherProgram, path string) (*htmlNode, error) {
+func convertElementTohtmlNode(n *html.Node, ctx htmlParseContext, path string) (*htmlNode, error) {
 	node := &htmlNode{
 		Type:       htmlElement,
 		Tag:        n.Data,
@@ -598,7 +610,7 @@ func convertElementTohtmlNode(n *html.Node, program *matcherProgram, path string
 	}
 
 	for _, attr := range n.Attr {
-		resolved, err := resolveHTMLValue(attr.Val, program)
+		resolved, err := resolveHTMLValue(attr.Val, ctx.program)
 		if err != nil {
 			return nil, err
 		}
@@ -608,7 +620,7 @@ func convertElementTohtmlNode(n *html.Node, program *matcherProgram, path string
 
 	childCounts := make(map[string]int)
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		child, err := convertChildTohtmlNode(c, program, path, childCounts)
+		child, err := convertChildTohtmlNode(c, ctx, path, childCounts)
 		if err != nil {
 			return nil, err
 		}
@@ -629,7 +641,7 @@ func htmlAttrKey(attr html.Attribute) string {
 	return attr.Key
 }
 
-func convertDocumentTohtmlNode(n *html.Node, program *matcherProgram) (*htmlNode, error) {
+func convertDocumentTohtmlNode(n *html.Node, ctx htmlParseContext) (*htmlNode, error) {
 	var firstElement *html.Node
 
 	needsWrapper := false
@@ -646,7 +658,7 @@ func convertDocumentTohtmlNode(n *html.Node, program *matcherProgram) (*htmlNode
 	}
 
 	if !needsWrapper && firstElement != nil {
-		return convertTohtmlNode(firstElement, program, "")
+		return convertTohtmlNode(firstElement, ctx, "")
 	}
 
 	root := &htmlNode{
@@ -656,7 +668,7 @@ func convertDocumentTohtmlNode(n *html.Node, program *matcherProgram) (*htmlNode
 	}
 
 	for child := n.FirstChild; child != nil; child = child.NextSibling {
-		childNode, err := convertTohtmlNode(child, program, "")
+		childNode, err := convertTohtmlNode(child, ctx, "")
 		if err != nil {
 			return nil, err
 		}
@@ -673,7 +685,7 @@ func convertDocumentTohtmlNode(n *html.Node, program *matcherProgram) (*htmlNode
 //
 //nolint:nilnil // DOM conversion ignores child node types with a nil node.
 func convertChildTohtmlNode(
-	n *html.Node, program *matcherProgram, parentPath string, childCounts map[string]int,
+	n *html.Node, ctx htmlParseContext, parentPath string, childCounts map[string]int,
 ) (*htmlNode, error) {
 	if n == nil {
 		return nil, nil
@@ -684,10 +696,10 @@ func convertChildTohtmlNode(
 		index := childCounts[tag]
 		childCounts[tag]++
 
-		return convertElementTohtmlNode(n, program, buildElementPathWithIndex(parentPath, tag, index))
+		return convertElementTohtmlNode(n, ctx, buildElementPathWithIndex(parentPath, tag, index))
 	}
 
-	return convertTohtmlNode(n, program, parentPath)
+	return convertTohtmlNode(n, ctx, parentPath)
 }
 
 func buildElementPath(parentPath, tag string) string {
@@ -713,6 +725,18 @@ func buildElementPathWithIndex(parentPath, tag string, index int) string {
 	}
 
 	return fmt.Sprintf("%s > %s[%d]", parentPath, tag, index)
+}
+
+func resolveHTMLTextValue(value string, ctx htmlParseContext) (any, error) {
+	if ctx.program == nil {
+		return value, nil
+	}
+
+	if ctx.preserveWhitespace {
+		return ctx.program.resolveStringExact(value)
+	}
+
+	return ctx.program.resolve(value)
 }
 
 func resolveHTMLValue(value string, program *matcherProgram) (any, error) {

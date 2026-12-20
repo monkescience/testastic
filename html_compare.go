@@ -45,8 +45,9 @@ type htmlComparison struct {
 }
 
 type htmlDiagnostic struct {
-	expected *htmlNode
-	actual   *htmlNode
+	expected           *htmlNode
+	actual             *htmlNode
+	preserveWhitespace bool
 }
 
 func compareHTMLTree(expected, actual *htmlNode, cfg *config) htmlComparison {
@@ -124,7 +125,11 @@ func (c htmlComparison) diagnostic() htmlDiagnostic {
 
 	exp, act := diagnosticHTMLNodes(c.expected, c.actual, expPath, actPath, c.config, c.trace)
 
-	return htmlDiagnostic{expected: exp, actual: act}
+	return htmlDiagnostic{
+		expected:           exp,
+		actual:             act,
+		preserveWhitespace: c.config.PreserveWhitespace,
+	}
 }
 
 // comparehtmlNodes recursively compares two HTML nodes.
