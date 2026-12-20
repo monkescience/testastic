@@ -19,6 +19,14 @@ const yamlMatcherPlaceholderPrefix = "__TESTASTIC_YAML_MATCHER_"
 
 type yamlMatcherPreparer struct{}
 
+type yamlQuoteStyle uint8
+
+const (
+	yamlQuoteNone yamlQuoteStyle = iota
+	yamlQuoteSingle
+	yamlQuoteDouble
+)
+
 func (yamlMatcherPreparer) prepare(source string, opts matcherCompileOptions) (preparedMatcherSource, error) {
 	openDelim, closeDelim := opts.delimiters()
 
@@ -35,7 +43,7 @@ func (yamlMatcherPreparer) prepare(source string, opts matcherCompileOptions) (p
 		return preparedMatcherSource{source: source}, nil
 	}
 
-	decodeDoubleQuotedYAMLSites(source, sites)
+	decodeQuotedYAMLSites(source, sites, openDelim, closeDelim)
 
 	literalSource := substituteMatcherSourceSites(source, sites, "null")
 
@@ -60,7 +68,7 @@ func (yamlMatcherPreparer) prepare(source string, opts matcherCompileOptions) (p
 	}, nil
 }
 
-func decodeDoubleQuotedYAMLSites(source string, sites []matcherSourceSite) {
+func decodeQuotedYAMLSites(source string, sites []matcherSourceSite, openDelim, closeDelim string) {
 	probes := make([]string, len(sites))
 	nextProbe := 0
 
@@ -83,26 +91,66 @@ func decodeDoubleQuotedYAMLSites(source string, sites []matcherSourceSite) {
 
 	probed.WriteString(source[lastEnd:])
 
-	doubleQuoted := make(map[string]struct{})
+	quoteStyles := classifyYAMLProbeQuotes(probed.String(), probes)
 
-	for _, tok := range lexer.Tokenize(probed.String()) {
-		if tok.Type != token.DoubleQuoteType {
+	for index := range sites {
+		var decode func(string) string
+
+		switch quoteStyles[probes[index]] {
+		case yamlQuoteSingle:
+			decode = decodeYAMLSingleQuotedScalar
+		case yamlQuoteDouble:
+			decode = decodeYAMLDoubleQuotedScalar
+		case yamlQuoteNone:
+			continue
+		}
+
+		rawOriginal := sites[index].original
+		rawBody := rawOriginal[len(openDelim) : len(rawOriginal)-len(closeDelim)]
+		sites[index].original = decode(rawOriginal)
+		sites[index].expression = strings.Trim(decode(rawBody), " \t")
+	}
+}
+
+func classifyYAMLProbeQuotes(probed string, probes []string) map[string]yamlQuoteStyle {
+	styles := make(map[string]yamlQuoteStyle, len(probes))
+
+	for _, tok := range lexer.Tokenize(probed) {
+		var style yamlQuoteStyle
+
+		switch tok.Type { //nolint:exhaustive // Only quoted scalar tokens need YAML quote unescaping.
+		case token.SingleQuoteType:
+			style = yamlQuoteSingle
+		case token.DoubleQuoteType:
+			style = yamlQuoteDouble
+		default:
 			continue
 		}
 
 		for _, probe := range probes {
 			if strings.Contains(tok.Value, probe) {
-				doubleQuoted[probe] = struct{}{}
+				styles[probe] = style
 			}
 		}
 	}
 
-	for index := range sites {
-		if _, ok := doubleQuoted[probes[index]]; ok {
-			sites[index].original = decodeJSONStringLiteral(sites[index].original)
-			sites[index].expression = decodeJSONStringLiteral(sites[index].expression)
-		}
+	return styles
+}
+
+func decodeYAMLSingleQuotedScalar(raw string) string {
+	if decoded, ok := unquoteYAMLScalar("'" + raw + "'"); ok {
+		return decoded
 	}
+
+	return strings.ReplaceAll(raw, "''", "'")
+}
+
+func decodeYAMLDoubleQuotedScalar(raw string) string {
+	if decoded, ok := unquoteYAMLScalar(`"` + raw + `"`); ok {
+		return decoded
+	}
+
+	return raw
 }
 
 // parseExpectedYAMLFile reads and parses an expected YAML file, replacing template expressions with matchers.

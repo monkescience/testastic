@@ -2,11 +2,13 @@ package testastic
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/goccy/go-yaml"
+	"github.com/goccy/go-yaml/lexer"
+	"github.com/goccy/go-yaml/token"
 )
 
 // AssertYAML compares actual YAML against an expected YAML file.
@@ -225,11 +227,7 @@ func unquoteYAMLTemplateLine(line, openDelim, closeDelim string) string {
 	}
 
 	unquoted, ok := unquoteYAMLScalar(scalar)
-	if !ok || strings.ContainsRune(unquoted, '\n') {
-		return line
-	}
-
-	if !isWholeYAMLTemplateExpression(unquoted, openDelim, closeDelim) {
+	if !ok || !canUnquoteYAMLTemplateExpression(unquoted, openDelim, closeDelim) {
 		return line
 	}
 
@@ -278,23 +276,55 @@ func unquoteYAMLScalar(scalar string) (string, bool) {
 		return "", false
 	}
 
-	switch scalar[0] {
-	case '\'':
-		if scalar[len(scalar)-1] != '\'' {
-			return "", false
-		}
+	tokens := lexer.Tokenize(scalar)
+	if len(tokens) != 1 {
+		return "", false
+	}
 
-		return strings.ReplaceAll(scalar[1:len(scalar)-1], "''", "'"), true
-	case '"':
-		unquoted, err := strconv.Unquote(scalar)
-		if err != nil {
-			return "", false
-		}
-
-		return unquoted, true
+	switch tokens[0].Type { //nolint:exhaustive // Only quoted scalar tokens can be unquoted.
+	case token.SingleQuoteType, token.DoubleQuoteType:
+		return tokens[0].Value, true
 	default:
 		return "", false
 	}
+}
+
+func canUnquoteYAMLTemplateExpression(value, openDelim, closeDelim string) bool {
+	if !isWholeYAMLTemplateExpression(value, openDelim, closeDelim) {
+		return false
+	}
+
+	if strings.HasPrefix(value, `"`) || strings.HasSuffix(value, `"`) {
+		return false
+	}
+
+	for _, r := range value {
+		if r != ' ' && (!unicode.IsPrint(r) || unicode.IsSpace(r)) {
+			return false
+		}
+	}
+
+	if strings.ContainsAny(value, "'#") {
+		return false
+	}
+
+	if strings.Contains(value, ": ") || strings.HasSuffix(value, ":") {
+		return false
+	}
+
+	if strings.Contains(value, "---") || strings.Contains(value, "...") {
+		return false
+	}
+
+	if strings.Contains(value, `\"`) {
+		return false
+	}
+
+	if strings.ContainsRune(value, '`') && strings.ContainsRune(value, '"') {
+		return false
+	}
+
+	return true
 }
 
 func isWholeYAMLTemplateExpression(value, openDelim, closeDelim string) bool {

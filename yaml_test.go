@@ -1119,3 +1119,334 @@ func TestAssertYAML_MatchedUnorderedArrayNotShownAsDiff(t *testing.T) {
 		t.Errorf("matched unordered array should not appear changed in the diff, got: %s", mt.message)
 	}
 }
+
+func TestAssertYAML_QuotedMatcherUnescaping(t *testing.T) {
+	t.Parallel()
+
+	t.Run("single-quoted whole matcher unescapes doubled apostrophes", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an expected YAML file with a single-quoted regex containing an escaped apostrophe
+		expectedFile := filepath.Join(t.TempDir(), "single-whole.yaml")
+
+		err := os.WriteFile(expectedFile, []byte("msg: '{{regex `it''s`}}'\n"), 0o600)
+		if err != nil {
+			t.Fatalf("write expected file: %v", err)
+		}
+
+		passT := &mockT{}
+		failT := &mockT{}
+
+		// when: asserting against matching and non-matching actual YAML strings
+		testastic.AssertYAML(passT, expectedFile, "msg: \"it's\"\n")
+		testastic.AssertYAML(failT, expectedFile, "msg: \"its\"\n")
+
+		// then: the unescaped apostrophe matches and the missing apostrophe fails
+		if passT.failed {
+			t.Errorf("expected single-quoted matcher to match, got: %s", passT.message)
+		}
+
+		if !failT.failed || failT.fatal {
+			t.Errorf("expected non-matching actual to fail nonfatally, failed=%v fatal=%v msg=%s",
+				failT.failed, failT.fatal, failT.message)
+		}
+	})
+
+	t.Run("single-quoted embedded matcher unescapes doubled apostrophes", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an expected YAML file with a single-quoted scalar embedding a regex with an escaped apostrophe
+		expectedFile := filepath.Join(t.TempDir(), "single-embedded.yaml")
+
+		err := os.WriteFile(expectedFile, []byte("msg: 'hello {{regex `it''s`}} world'\n"), 0o600)
+		if err != nil {
+			t.Fatalf("write expected file: %v", err)
+		}
+
+		passT := &mockT{}
+		failT := &mockT{}
+
+		// when: asserting against matching and non-matching actual YAML strings
+		testastic.AssertYAML(passT, expectedFile, "msg: \"hello it's world\"\n")
+		testastic.AssertYAML(failT, expectedFile, "msg: \"hello its world\"\n")
+
+		// then: the embedded matcher compiles with a single apostrophe
+		if passT.failed {
+			t.Errorf("expected single-quoted embedded matcher to match, got: %s", passT.message)
+		}
+
+		if !failT.failed || failT.fatal {
+			t.Errorf("expected non-matching embedded actual to fail nonfatally, failed=%v fatal=%v msg=%s",
+				failT.failed, failT.fatal, failT.message)
+		}
+	})
+
+	t.Run("single-quoted oneOf matcher unescapes doubled apostrophes", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an expected YAML file with a single-quoted oneOf matcher containing an escaped apostrophe
+		expectedFile := filepath.Join(t.TempDir(), "single-oneof.yaml")
+
+		err := os.WriteFile(expectedFile, []byte("msg: '{{oneOf \"it''s\" \"fine\"}}'\n"), 0o600)
+		if err != nil {
+			t.Fatalf("write expected file: %v", err)
+		}
+
+		passT := &mockT{}
+		failT := &mockT{}
+
+		// when: asserting against a matching option and an unescaped mismatch
+		testastic.AssertYAML(passT, expectedFile, "msg: \"it's\"\n")
+		testastic.AssertYAML(failT, expectedFile, "msg: \"it''s\"\n")
+
+		// then: oneOf accepts the single-apostrophe string and rejects the doubled apostrophe
+		if passT.failed {
+			t.Errorf("expected single-quoted oneOf matcher to match, got: %s", passT.message)
+		}
+
+		if !failT.failed || failT.fatal {
+			t.Errorf("expected doubled apostrophe actual to fail nonfatally, failed=%v fatal=%v msg=%s",
+				failT.failed, failT.fatal, failT.message)
+		}
+	})
+
+	t.Run("double-quoted matcher decodes YAML-specific and shared escapes", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an expected YAML file with double-quoted matchers using YAML-specific and shared escapes
+		expectedFile := filepath.Join(t.TempDir(), "double-escapes.yaml")
+		expected := strings.Join([]string{
+			"hex: \"{{regex `^\\x41$`}}\"",
+			"nbsp: \"{{regex `^a\\_b$`}}\"",
+			"space: \"{{regex `^a\\ b$`}}\"",
+			"ctrl: \"{{regex `^\\0\\a\\v\\e$`}}\"",
+			"unicode: \"{{regex `^\\u0042\\U0001F600$`}}\"",
+			"shared: \"{{oneOf \\\"a\\\\\\\\b\\\" \\\"c\\nd\\\"}}\"",
+			"embedded: \"prefix-{{regex `\\x41\\_`}}-suffix\"",
+			"literal: \"plain \\x41\\_\"",
+			"",
+		}, "\n")
+
+		err := os.WriteFile(expectedFile, []byte(expected), 0o600)
+		if err != nil {
+			t.Fatalf("write expected file: %v", err)
+		}
+
+		actual := strings.Join([]string{
+			"hex: \"A\"",
+			"nbsp: \"a\u00a0b\"",
+			"space: \"a b\"",
+			"ctrl: \"\\0\\a\\v\\e\"",
+			"unicode: \"B\U0001F600\"",
+			"shared: \"a\\\\b\"",
+			"embedded: \"prefix-A\u00a0-suffix\"",
+			"literal: \"plain A\u00a0\"",
+			"",
+		}, "\n")
+
+		passT := &mockT{}
+		newlineT := &mockT{}
+		failT := &mockT{}
+
+		// when: asserting against decoded actual YAML values and a non-matching value
+		testastic.AssertYAML(passT, expectedFile, actual)
+		testastic.AssertYAML(newlineT, expectedFile, strings.Replace(actual, `shared: "a\\b"`, `shared: "c\nd"`, 1))
+		testastic.AssertYAML(failT, expectedFile, strings.Replace(actual, `hex: "A"`, `hex: "B"`, 1))
+
+		// then: all YAML-escaped matchers and plain literals match, while mismatches fail
+		if passT.failed {
+			t.Errorf("expected YAML-escaped double-quoted matchers to match, got: %s", passT.message)
+		}
+
+		if newlineT.failed {
+			t.Errorf("expected YAML-escaped newline option to match, got: %s", newlineT.message)
+		}
+
+		if !failT.failed || failT.fatal {
+			t.Errorf("expected mismatched hex value to fail nonfatally, failed=%v fatal=%v msg=%s",
+				failT.failed, failT.fatal, failT.message)
+		}
+	})
+
+	t.Run("update preserves valid YAML quoting for single-quoted and YAML-escaped matchers", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an expected YAML file with single-quoted, YAML-escaped, and punctuation matchers alongside a changing field
+		expectedFile := filepath.Join(t.TempDir(), "update-quoted.yaml")
+		expected := strings.Join([]string{
+			"whole: '{{regex `it''s`}}'",
+			"embedded: 'hello {{regex `it''s`}} world'",
+			"nbsp: \"{{regex `^a\\_b$`}}\"",
+			"ctrl: \"{{regex `^\\0\\e$`}}\"",
+			"punct: '{{regex `^key: val # it''s$`}}'",
+			"literal: 'it''s literal'",
+			"status: old",
+			"",
+		}, "\n")
+
+		err := os.WriteFile(expectedFile, []byte(expected), 0o600)
+		if err != nil {
+			t.Fatalf("write expected file: %v", err)
+		}
+
+		actual := strings.Join([]string{
+			"whole: \"it's\"",
+			"embedded: \"hello it's world\"",
+			"nbsp: \"a\u00a0b\"",
+			"ctrl: \"\\0\\e\"",
+			"punct: \"key: val # it's\"",
+			"literal: \"it's literal\"",
+			"status: new",
+			"",
+		}, "\n")
+
+		updateT := &mockT{}
+
+		// when: updating the golden file and re-asserting against matching and mismatched actuals
+		testastic.AssertYAML(updateT, expectedFile, actual, testastic.Update())
+
+		// then: the update succeeds, preserves valid YAML quoting, and follow-up assertions behave accurately
+		if updateT.failed {
+			t.Fatalf("expected update to succeed, got: %s", updateT.message)
+		}
+
+		updated, err := os.ReadFile(expectedFile)
+		if err != nil {
+			t.Fatalf("read updated expected file: %v", err)
+		}
+
+		updatedText := string(updated)
+		for _, want := range []string{
+			"whole: \"{{regex `it's`}}\"",
+			"nbsp: \"{{regex `^a\\u00a0b$`}}\"",
+			"ctrl: \"{{regex `^\\x00\\x1b$`}}\"",
+			"punct: \"{{regex `^key: val # it's$`}}\"",
+		} {
+			if !strings.Contains(updatedText, want) {
+				t.Errorf("expected updated YAML to contain %q, got:\n%s", want, updatedText)
+			}
+		}
+
+		reassertT := &mockT{}
+		testastic.AssertYAML(reassertT, expectedFile, actual)
+
+		if reassertT.failed {
+			t.Errorf("expected follow-up assertion to pass, got: %s\nupdated file:\n%s",
+				reassertT.message, updatedText)
+		}
+
+		mismatchT := &mockT{}
+		testastic.AssertYAML(mismatchT, expectedFile, strings.Replace(actual, `whole: "it's"`, `whole: "its"`, 1))
+
+		if !mismatchT.failed || mismatchT.fatal {
+			t.Errorf("expected follow-up mismatch to fail nonfatally, failed=%v fatal=%v msg=%s",
+				mismatchT.failed, mismatchT.fatal, mismatchT.message)
+		}
+	})
+
+	t.Run("unquoted and block-scalar matchers keep existing behavior", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an expected YAML file with unquoted and block-scalar matchers containing doubled apostrophes
+		expectedFile := filepath.Join(t.TempDir(), "unquoted-and-block.yaml")
+		expected := strings.Join([]string{
+			"unquoted: {{regex `it''s`}}",
+			"block: |",
+			"  echo '{{regex `it''s`}}'",
+			"",
+		}, "\n")
+
+		err := os.WriteFile(expectedFile, []byte(expected), 0o600)
+		if err != nil {
+			t.Fatalf("write expected file: %v", err)
+		}
+
+		passT := &mockT{}
+		failT := &mockT{}
+
+		// when: asserting against literal doubled apostrophes vs a single apostrophe
+		testastic.AssertYAML(passT, expectedFile, "unquoted: \"it''s\"\nblock: |\n  echo 'it''s'\n")
+		testastic.AssertYAML(failT, expectedFile, "unquoted: \"it's\"\nblock: |\n  echo 'it's'\n")
+
+		// then: doubled apostrophes remain literal outside single-quoted YAML scalars
+		if passT.failed {
+			t.Errorf("expected unquoted and block-scalar matchers to keep literal '', got: %s", passT.message)
+		}
+
+		if !failT.failed || failT.fatal {
+			t.Errorf("expected single apostrophe to fail against unquoted/block '', failed=%v fatal=%v msg=%s",
+				failT.failed, failT.fatal, failT.message)
+		}
+	})
+
+	t.Run("double-quoted YAML whitespace escapes adjacent to delimiters compile cleanly", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an expected YAML file with escaped spaces and tabs next to matcher delimiters
+		expectedFile := filepath.Join(t.TempDir(), "double-delim-whitespace.yaml")
+		expected := strings.Join([]string{
+			"trailing: \"{{anyString\\ }}\"",
+			"leading: \"{{\\ anyString}}\"",
+			"tabbed: \"{{\\tregex `^\\x41$`\\ }}\"",
+			"",
+		}, "\n")
+
+		err := os.WriteFile(expectedFile, []byte(expected), 0o600)
+		if err != nil {
+			t.Fatalf("write expected file: %v", err)
+		}
+
+		passT := &mockT{}
+		failT := &mockT{}
+
+		// when: asserting against matching values and a non-matching regex value
+		testastic.AssertYAML(passT, expectedFile, "trailing: ok\nleading: ok\ntabbed: \"A\"\n")
+		testastic.AssertYAML(failT, expectedFile, "trailing: ok\nleading: ok\ntabbed: \"B\"\n")
+
+		// then: escaped delimiter whitespace decodes before trimming and compiles accurately
+		if passT.failed {
+			t.Errorf("expected delimiter-adjacent YAML whitespace escapes to match, got: %s", passT.message)
+		}
+
+		if !failT.failed || failT.fatal {
+			t.Errorf("expected mismatched tabbed regex to fail nonfatally, failed=%v fatal=%v msg=%s",
+				failT.failed, failT.fatal, failT.message)
+		}
+	})
+
+	t.Run("single-quoted multiline matcher folds YAML line breaks", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an expected YAML file with multiline single-quoted matchers containing doubled apostrophes
+		expectedFile := filepath.Join(t.TempDir(), "single-multiline.yaml")
+		expected := strings.Join([]string{
+			"choice: '{{oneOf \"it''s\"",
+			"  \"fine\"}}'",
+			"pattern: '{{regex `it''s",
+			"  fine`}}'",
+			"",
+		}, "\n")
+
+		err := os.WriteFile(expectedFile, []byte(expected), 0o600)
+		if err != nil {
+			t.Fatalf("write expected file: %v", err)
+		}
+
+		passT := &mockT{}
+		failT := &mockT{}
+
+		// when: asserting against matching folded values and a non-matching multiline value
+		testastic.AssertYAML(passT, expectedFile, "choice: \"it's\"\npattern: \"it's fine\"\n")
+		testastic.AssertYAML(failT, expectedFile, "choice: \"it's\"\npattern: \"it's\\n  fine\"\n")
+
+		// then: single-quoted YAML line breaks fold to a single space while unescaping doubled apostrophes
+		if passT.failed {
+			t.Errorf("expected multiline single-quoted matchers to match, got: %s", passT.message)
+		}
+
+		if !failT.failed || failT.fatal {
+			t.Errorf("expected unfolded multiline actual to fail nonfatally, failed=%v fatal=%v msg=%s",
+				failT.failed, failT.fatal, failT.message)
+		}
+	})
+}
