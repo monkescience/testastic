@@ -4,6 +4,7 @@ package testastic
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -312,6 +313,211 @@ func TestShouldUpdate(t *testing.T) {
 
 		if result {
 			t.Error("expected shouldUpdate to return false when env unset and no flag")
+		}
+	})
+}
+
+func TestWriteFileAtomic(t *testing.T) {
+	t.Parallel()
+
+	t.Run("creates new file with mode 0644", func(t *testing.T) {
+		t.Parallel()
+
+		if runtime.GOOS == "windows" {
+			t.Skip("POSIX file permissions are not enforced on Windows")
+		}
+
+		// given: a destination path that does not yet exist
+		path := filepath.Join(t.TempDir(), "golden.json")
+		data := []byte("{\"name\":\"Alice\"}\n")
+
+		// when: writing the file atomically
+		err := writeFileAtomic(path, data)
+		// then: the file is created with mode 0644 and expected content
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		info, statErr := os.Lstat(path)
+		if statErr != nil {
+			t.Fatalf("failed to stat created file: %v", statErr)
+		}
+
+		if got := info.Mode().Perm(); got != 0o644 {
+			t.Errorf("got file mode %#o, want %#o", got, 0o644)
+		}
+
+		content, readErr := os.ReadFile(path)
+		if readErr != nil {
+			t.Fatalf("failed to read created file: %v", readErr)
+		}
+
+		if string(content) != string(data) {
+			t.Errorf("got content %q, want %q", string(content), string(data))
+		}
+	})
+
+	preserveModes := []struct {
+		name string
+		mode os.FileMode
+	}{
+		{name: "preserves existing 0644 mode", mode: 0o644},
+		{name: "preserves existing 0640 mode", mode: 0o640},
+		{name: "preserves existing 0600 mode", mode: 0o600},
+	}
+
+	for _, tc := range preserveModes {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if runtime.GOOS == "windows" {
+				t.Skip("POSIX file permissions are not enforced on Windows")
+			}
+
+			// given: an existing regular file with the configured permission mode
+			path := filepath.Join(t.TempDir(), "golden.json")
+
+			err := os.WriteFile(path, []byte("old\n"), 0o600)
+			if err != nil {
+				t.Fatalf("failed to seed existing file: %v", err)
+			}
+
+			err = os.Chmod(path, tc.mode)
+			if err != nil {
+				t.Fatalf("failed to chmod existing file to %#o: %v", tc.mode, err)
+			}
+
+			updated := []byte("new\n")
+
+			// when: replacing the file atomically
+			err = writeFileAtomic(path, updated)
+			// then: the updated file keeps its original permission mode and new content
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+
+			info, statErr := os.Lstat(path)
+			if statErr != nil {
+				t.Fatalf("failed to stat updated file: %v", statErr)
+			}
+
+			if got := info.Mode().Perm(); got != tc.mode {
+				t.Errorf("got file mode %#o, want %#o", got, tc.mode)
+			}
+
+			content, readErr := os.ReadFile(path)
+			if readErr != nil {
+				t.Fatalf("failed to read updated file: %v", readErr)
+			}
+
+			if string(content) != string(updated) {
+				t.Errorf("got content %q, want %q", string(content), string(updated))
+			}
+		})
+	}
+
+	t.Run("replaces symlink without following target and uses default mode", func(t *testing.T) {
+		t.Parallel()
+
+		if runtime.GOOS == "windows" {
+			t.Skip("POSIX symlinks and file permissions are not enforced on Windows")
+		}
+
+		// given: a destination symlink pointing to a target file with mode 0600
+		dir := t.TempDir()
+		target := filepath.Join(dir, "target.json")
+		link := filepath.Join(dir, "golden.json")
+
+		err := os.WriteFile(target, []byte("original-target\n"), 0o600)
+		if err != nil {
+			t.Fatalf("failed to create symlink target: %v", err)
+		}
+
+		err = os.Chmod(target, 0o600)
+		if err != nil {
+			t.Fatalf("failed to chmod symlink target: %v", err)
+		}
+
+		err = os.Symlink(target, link)
+		if err != nil {
+			t.Fatalf("failed to create symlink: %v", err)
+		}
+
+		// when: writing to the symlink path atomically
+		err = writeFileAtomic(link, []byte("replaced\n"))
+		// then: the symlink is replaced with a regular 0644 file and the target is untouched
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		linkInfo, statErr := os.Lstat(link)
+		if statErr != nil {
+			t.Fatalf("failed to stat replaced path: %v", statErr)
+		}
+
+		if !linkInfo.Mode().IsRegular() {
+			t.Fatalf("expected regular file at destination, got mode %v", linkInfo.Mode())
+		}
+
+		if got := linkInfo.Mode().Perm(); got != 0o644 {
+			t.Errorf("got replaced file mode %#o, want %#o", got, 0o644)
+		}
+
+		targetContent, readErr := os.ReadFile(target)
+		if readErr != nil {
+			t.Fatalf("failed to read symlink target: %v", readErr)
+		}
+
+		if string(targetContent) != "original-target\n" {
+			t.Errorf("symlink target was modified: got %q, want %q", string(targetContent), "original-target\n")
+		}
+	})
+
+	t.Run("cleans up temp file and preserves destination when rename fails", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a destination path that is an existing non-empty directory
+		dir := t.TempDir()
+		destDir := filepath.Join(dir, "existing-dir")
+
+		err := os.Mkdir(destDir, 0o750)
+		if err != nil {
+			t.Fatalf("failed to create blocking directory: %v", err)
+		}
+
+		marker := filepath.Join(destDir, "keep.txt")
+
+		err = os.WriteFile(marker, []byte("keep\n"), 0o600)
+		if err != nil {
+			t.Fatalf("failed to write marker file: %v", err)
+		}
+
+		// when: attempting an atomic write to the directory path
+		err = writeFileAtomic(destDir, []byte("new\n"))
+
+		// then: an error is returned, no temp files remain, and the directory contents are untouched
+		if err == nil {
+			t.Fatal("expected error when renaming over a directory")
+		}
+
+		entries, readDirErr := os.ReadDir(dir)
+		if readDirErr != nil {
+			t.Fatalf("failed to list parent directory: %v", readDirErr)
+		}
+
+		for _, entry := range entries {
+			if strings.HasPrefix(entry.Name(), ".testastic-") {
+				t.Errorf("leftover temp file found: %s", entry.Name())
+			}
+		}
+
+		content, readErr := os.ReadFile(marker)
+		if readErr != nil {
+			t.Fatalf("failed to read marker file: %v", readErr)
+		}
+
+		if string(content) != "keep\n" {
+			t.Errorf("got marker content %q, want %q", string(content), "keep\n")
 		}
 	})
 }

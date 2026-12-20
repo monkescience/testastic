@@ -3,6 +3,7 @@ package testastic
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,7 +12,7 @@ import (
 // File permission constants for test data files.
 const (
 	dirPerm  = 0o750
-	filePerm = 0o600
+	filePerm = 0o644
 )
 
 // updateExpectedFile updates the expected file with the actual value.
@@ -157,6 +158,23 @@ func restoreUnorderedTreeMatchers(expected, actual []any, path string, cfg *conf
 	return result
 }
 
+func targetFilePerm(path string) (os.FileMode, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return filePerm, nil
+		}
+
+		return 0, fmt.Errorf("failed to stat target file: %w", err)
+	}
+
+	if info.Mode().IsRegular() {
+		return info.Mode().Perm(), nil
+	}
+
+	return filePerm, nil
+}
+
 // writeFileAtomic writes data to path by writing a temp file in the same
 // directory and renaming it into place, so a reader never observes a partial
 // write and a failed write cannot truncate an existing file.
@@ -166,6 +184,11 @@ func writeFileAtomic(path string, data []byte) error {
 	err := os.MkdirAll(dir, dirPerm)
 	if err != nil {
 		return fmt.Errorf("failed to create directory: %w", err)
+	}
+
+	perm, err := targetFilePerm(path)
+	if err != nil {
+		return err
 	}
 
 	tmp, err := os.CreateTemp(dir, ".testastic-*.tmp")
@@ -190,7 +213,7 @@ func writeFileAtomic(path string, data []byte) error {
 		return fmt.Errorf("failed to close temp file: %w", err)
 	}
 
-	err = os.Chmod(tmpName, filePerm)
+	err = os.Chmod(tmpName, perm)
 	if err != nil {
 		_ = os.Remove(tmpName)
 

@@ -3,6 +3,7 @@ package testastic_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -658,6 +659,93 @@ func TestUpdateContract_EmbeddedFailingMatcherAndCustomDelimiters(t *testing.T) 
 
 		if verify.failed {
 			t.Errorf("follow-up failed: %s", verify.message)
+		}
+	})
+}
+
+func TestUpdateContract_GoldenFilePermissions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("AssertJSON with Update preserves existing 0644 mode", func(t *testing.T) {
+		t.Parallel()
+
+		if runtime.GOOS == "windows" {
+			t.Skip("POSIX file permissions are not enforced on Windows")
+		}
+
+		// given: an existing JSON golden file with mode 0644
+		expectedFile := filepath.Join(t.TempDir(), "golden.json")
+
+		err := os.WriteFile(expectedFile, []byte(`{"name":"Old"}`), 0o644)
+		if err != nil {
+			t.Fatalf("failed to write expected file: %v", err)
+		}
+
+		err = os.Chmod(expectedFile, 0o644)
+		if err != nil {
+			t.Fatalf("failed to chmod expected file: %v", err)
+		}
+
+		mt := &mockT{}
+
+		// when: updating the golden file via AssertJSON with Update
+		testastic.AssertJSON(mt, expectedFile, `{"name":"New"}`, testastic.Update())
+
+		// then: the update succeeds, content is refreshed, and mode 0644 is preserved
+		if mt.failed {
+			t.Fatalf("update failed: %s", mt.message)
+		}
+
+		info, statErr := os.Lstat(expectedFile)
+		if statErr != nil {
+			t.Fatalf("failed to stat updated golden file: %v", statErr)
+		}
+
+		if got := info.Mode().Perm(); got != 0o644 {
+			t.Errorf("got golden file mode %#o, want %#o", got, 0o644)
+		}
+
+		verify := &mockT{}
+		testastic.AssertJSON(verify, expectedFile, `{"name":"New"}`)
+
+		if verify.failed {
+			t.Errorf("follow-up assertion failed: %s", verify.message)
+		}
+	})
+
+	t.Run("AssertJSON with Update creates missing golden file with mode 0644", func(t *testing.T) {
+		t.Parallel()
+
+		if runtime.GOOS == "windows" {
+			t.Skip("POSIX file permissions are not enforced on Windows")
+		}
+
+		// given: a path for a golden file that does not yet exist
+		expectedFile := filepath.Join(t.TempDir(), "new-golden.json")
+		mt := &mockT{}
+
+		// when: creating the golden file via AssertJSON with Update
+		testastic.AssertJSON(mt, expectedFile, `{"name":"Alice"}`, testastic.Update())
+
+		// then: the golden file is created with mode 0644 and passes follow-up assertion
+		if mt.failed {
+			t.Fatalf("create failed: %s", mt.message)
+		}
+
+		info, statErr := os.Lstat(expectedFile)
+		if statErr != nil {
+			t.Fatalf("failed to stat created golden file: %v", statErr)
+		}
+
+		if got := info.Mode().Perm(); got != 0o644 {
+			t.Errorf("got golden file mode %#o, want %#o", got, 0o644)
+		}
+
+		verify := &mockT{}
+		testastic.AssertJSON(verify, expectedFile, `{"name":"Alice"}`)
+
+		if verify.failed {
+			t.Errorf("follow-up assertion failed: %s", verify.message)
 		}
 	})
 }
