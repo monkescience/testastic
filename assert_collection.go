@@ -18,7 +18,9 @@ const (
 )
 
 // Len asserts that the collection has the expected length.
-// Works with slices, maps, strings, arrays, and channels.
+// Works with slices, maps, strings, arrays, and channels. Untyped nil is
+// treated as length 0. Non-collection types (including nil and non-nil
+// pointers) fail the assertion fatally.
 func Len(tb testing.TB, collection any, expected int, opts ...AssertOption) {
 	tb.Helper()
 
@@ -41,7 +43,9 @@ func Len(tb testing.TB, collection any, expected int, opts ...AssertOption) {
 }
 
 // Empty asserts that the collection is empty.
-// Works with slices, maps, strings, arrays, and channels.
+// Works with slices, maps, strings, arrays, and channels. Untyped nil is
+// treated as length 0 (empty). Non-collection types (including nil and non-nil
+// pointers) fail the assertion fatally.
 func Empty(tb testing.TB, collection any, opts ...AssertOption) {
 	tb.Helper()
 
@@ -64,7 +68,9 @@ func Empty(tb testing.TB, collection any, opts ...AssertOption) {
 }
 
 // NotEmpty asserts that the collection is not empty.
-// Works with slices, maps, strings, arrays, and channels.
+// Works with slices, maps, strings, arrays, and channels. Untyped nil is
+// treated as length 0 (empty), causing NotEmpty to fail. Non-collection types
+// (including nil and non-nil pointers) fail the assertion fatally.
 func NotEmpty(tb testing.TB, collection any, opts ...AssertOption) {
 	tb.Helper()
 

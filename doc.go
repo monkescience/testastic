@@ -52,7 +52,9 @@
 // JSON, YAML, HTML, and plain text files. For expected files containing literal
 // {{...}} syntax (such as Go templates, Helm charts, or GitHub Actions
 // workflows), use [DisableMatchers] to match literally or [WithDelimiters] to
-// choose alternate delimiters such as "[[" and "]]".
+// choose alternate delimiters such as "[[" and "]]". If both are supplied,
+// [DisableMatchers] takes precedence (matchers are not parsed), though empty
+// delimiters are still rejected fatally during option validation.
 //
 // # Comparison Options
 //
@@ -143,7 +145,7 @@
 //
 // General-purpose assertions for common test scenarios. All general and
 // collection assertions accept optional [AssertOption] values via [WithMessage]
-// and [WithMessagef]:
+// and [WithMessagef] (last-wins when supplied multiple times):
 //
 //	testastic.Equal(t, expected, actual)
 //	testastic.Equal(t, expected, actual, testastic.WithMessagef("user %d name", id))
@@ -214,6 +216,10 @@
 //	testastic.MapHasValue(t, m, "value")
 //	testastic.MapNotHasValue(t, m, "value")
 //	testastic.MapEqual(t, expected, actual)
+//
+// Len, Empty, and NotEmpty support slices, maps, strings, arrays, and channels.
+// They treat untyped nil as length 0 and fail fatally for non-collection types
+// (including pointers).
 //
 // # Eventual Assertions
 //

@@ -927,6 +927,51 @@ func TestLen(t *testing.T) {
 			t.Error("expected Len to fail")
 		}
 	})
+
+	t.Run("untyped nil has length 0", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an untyped nil value
+		mt := &mockT{}
+
+		// when: asserting Len with expected length 0 and length 1
+		testastic.Len(t, nil, 0)
+		testastic.Len(mt, nil, 1)
+
+		// then: expected length 0 passes and expected length 1 fails non-fatally
+		if !mt.failed || mt.fatal {
+			t.Errorf("expected Len(nil, 1) to fail non-fatally, got failed=%v fatal=%v", mt.failed, mt.fatal)
+		}
+	})
+
+	t.Run("pointer fails fatally", func(t *testing.T) {
+		t.Parallel()
+
+		// given: typed-nil and non-nil pointers
+		var (
+			nilIntPtr   *int
+			nilSlicePtr *[]int
+		)
+
+		n := 1
+		s := []int{1}
+		cases := []any{nilIntPtr, nilSlicePtr, &n, &s}
+
+		for _, tc := range cases {
+			// when: asserting Len on a pointer value
+			mt := &mockT{}
+			testastic.Len(mt, tc, 0)
+
+			// then: it fails fatally as a non-collection type
+			if !mt.fatal {
+				t.Errorf("expected Len(%T) to fail fatally", tc)
+			}
+
+			if !strings.Contains(mt.message, "cannot get length of") {
+				t.Errorf("expected length type error for %T, got:\n%s", tc, mt.message)
+			}
+		}
+	})
 }
 
 func TestEmpty(t *testing.T) {
@@ -957,6 +1002,43 @@ func TestEmpty(t *testing.T) {
 			t.Error("expected Empty to fail")
 		}
 	})
+
+	t.Run("untyped nil is empty", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an untyped nil value
+		// when: asserting Empty on untyped nil
+		// then: the assertion passes
+		testastic.Empty(t, nil)
+	})
+
+	t.Run("pointer fails fatally", func(t *testing.T) {
+		t.Parallel()
+
+		// given: typed-nil and non-nil pointers
+		var (
+			nilIntPtr   *int
+			nilSlicePtr *[]int
+		)
+
+		n := 1
+		cases := []any{nilIntPtr, nilSlicePtr, &n}
+
+		for _, tc := range cases {
+			// when: asserting Empty on a pointer value
+			mt := &mockT{}
+			testastic.Empty(mt, tc)
+
+			// then: it fails fatally as a non-collection type
+			if !mt.fatal {
+				t.Errorf("expected Empty(%T) to fail fatally", tc)
+			}
+
+			if !strings.Contains(mt.message, "cannot get length of") {
+				t.Errorf("expected length type error for %T, got:\n%s", tc, mt.message)
+			}
+		}
+	})
 }
 
 func TestNotEmpty(t *testing.T) {
@@ -985,6 +1067,49 @@ func TestNotEmpty(t *testing.T) {
 		// then: the test fails
 		if !mt.failed {
 			t.Error("expected NotEmpty to fail")
+		}
+	})
+
+	t.Run("untyped nil fails", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an untyped nil value
+		mt := &mockT{}
+
+		// when: asserting NotEmpty on untyped nil
+		testastic.NotEmpty(mt, nil)
+
+		// then: the assertion fails non-fatally
+		if !mt.failed || mt.fatal {
+			t.Errorf("expected NotEmpty(nil) to fail non-fatally, got failed=%v fatal=%v", mt.failed, mt.fatal)
+		}
+	})
+
+	t.Run("pointer fails fatally", func(t *testing.T) {
+		t.Parallel()
+
+		// given: typed-nil and non-nil pointers
+		var (
+			nilIntPtr   *int
+			nilSlicePtr *[]int
+		)
+
+		n := 1
+		cases := []any{nilIntPtr, nilSlicePtr, &n}
+
+		for _, tc := range cases {
+			// when: asserting NotEmpty on a pointer value
+			mt := &mockT{}
+			testastic.NotEmpty(mt, tc)
+
+			// then: it fails fatally as a non-collection type
+			if !mt.fatal {
+				t.Errorf("expected NotEmpty(%T) to fail fatally", tc)
+			}
+
+			if !strings.Contains(mt.message, "cannot get length of") {
+				t.Errorf("expected length type error for %T, got:\n%s", tc, mt.message)
+			}
 		}
 	})
 }
@@ -2034,22 +2159,64 @@ func TestGeneralAssertionMessages(t *testing.T) {
 	t.Run("repeated messages use last-wins semantics", func(t *testing.T) {
 		t.Parallel()
 
-		// given: unequal values with multiple message options
-		mt := &mockT{}
-
-		// when: passing WithMessage followed by WithMessagef
-		testastic.Equal(mt, 1, 2,
-			testastic.WithMessage("first"),
-			testastic.WithMessagef("second %d", 2),
-		)
-
-		// then: the last message wins
-		if !strings.Contains(mt.message, "\n    message:  second 2") {
-			t.Errorf("expected last message to win, got:\n%s", mt.message)
+		// given: unequal values with repeated WithMessage and WithMessagef combinations
+		cases := []struct {
+			name string
+			opts []testastic.AssertOption
+			want string
+			drop string
+		}{
+			{
+				name: "WithMessage then WithMessagef",
+				opts: []testastic.AssertOption{
+					testastic.WithMessage("first"),
+					testastic.WithMessagef("second %d", 2),
+				},
+				want: "second 2",
+				drop: "first",
+			},
+			{
+				name: "WithMessagef then WithMessage",
+				opts: []testastic.AssertOption{
+					testastic.WithMessagef("first %d", 1),
+					testastic.WithMessage("second"),
+				},
+				want: "second",
+				drop: "first 1",
+			},
+			{
+				name: "WithMessage then WithMessage",
+				opts: []testastic.AssertOption{
+					testastic.WithMessage("first"),
+					testastic.WithMessage("second"),
+				},
+				want: "second",
+				drop: "first",
+			},
+			{
+				name: "WithMessagef then WithMessagef",
+				opts: []testastic.AssertOption{
+					testastic.WithMessagef("first %d", 1),
+					testastic.WithMessagef("second %d", 2),
+				},
+				want: "second 2",
+				drop: "first 1",
+			},
 		}
 
-		if strings.Contains(mt.message, "first") {
-			t.Errorf("expected earlier message to be overwritten, got:\n%s", mt.message)
+		for _, tc := range cases {
+			// when: passing a sequence of message options to a failing assertion
+			mt := &mockT{}
+			testastic.Equal(mt, 1, 2, tc.opts...)
+
+			// then: only the last message appears in the failure output
+			if !strings.Contains(mt.message, "\n    message:  "+tc.want) {
+				t.Errorf("%s: expected last message %q to win, got:\n%s", tc.name, tc.want, mt.message)
+			}
+
+			if strings.Contains(mt.message, tc.drop) {
+				t.Errorf("%s: expected earlier message %q to be overwritten, got:\n%s", tc.name, tc.drop, mt.message)
+			}
 		}
 	})
 

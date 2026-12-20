@@ -124,6 +124,8 @@ testastic.AssertYAML(t, "testdata/workflow.expected.yaml", actual,
 )
 ```
 
+If both `DisableMatchers()` and `WithDelimiters(left, right)` are supplied on the same assertion, `DisableMatchers()` takes precedence (matchers are not parsed), though invalid empty delimiters are still rejected fatally during option validation.
+
 ### Custom Matchers
 
 Register custom matchers per assertion with `WithMatcher` (or store a reusable `testastic.DocumentOption` variable in your test package):
@@ -177,6 +179,9 @@ AssertJSON(t, expected, actual, Update())
 
 `IgnoreArrayOrderAt` requires `$`-rooted paths (such as `"$"`, `"$.items"`, or
 `"$.users[0].roles"`), and fails fatally on empty strings or bare field names.
+
+When `WithMessage` or `WithMessagef` is supplied multiple times on the same
+assertion, the last option wins.
 
 ### HTML-Specific Options
 
@@ -320,6 +325,8 @@ testastic.MapHasValue(t, m, value)
 testastic.MapNotHasValue(t, m, value)
 testastic.MapEqual(t, expected, actual)
 ```
+
+`Len`, `Empty`, and `NotEmpty` support slices, maps, strings, arrays, and channels. They treat untyped `nil` as length `0` and fail fatally for non-collection types (including pointers).
 
 ## Eventual Assertions
 

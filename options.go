@@ -124,7 +124,9 @@ const (
 // WithMessage attaches a custom message to an assertion failure.
 // The message is stored verbatim without printf formatting, preserving literal
 // percent signs. It works with document, eventual, general, and collection
-// assertions and their Require counterparts.
+// assertions and their Require counterparts. When supplied multiple times on
+// the same assertion (including when mixed with [WithMessagef]), the last
+// option wins.
 func WithMessage(msg string) MessageOption {
 	return messageOption{message: msg}
 }
@@ -133,7 +135,8 @@ func WithMessage(msg string) MessageOption {
 // [fmt.Sprintf]. Formatting happens eagerly on every call, even when the
 // assertion passes, so go vet can validate format verbs and arguments. It
 // works with document, eventual, general, and collection assertions and their
-// Require counterparts.
+// Require counterparts. When supplied multiple times on the same assertion
+// (including when mixed with [WithMessage]), the last option wins.
 func WithMessagef(format string, args ...any) MessageOption {
 	return messageOption{message: fmt.Sprintf(format, args...)}
 }
@@ -164,6 +167,10 @@ func WithMatcher(name string, factory MatcherFactory) DocumentOption {
 // DisableMatchers treats expected file content literally, disabling template
 // matcher parsing. Use this when asserting files that contain literal {{...}}
 // syntax such as Go templates, Helm charts, or GitHub Actions workflows.
+//
+// When combined with [WithDelimiters], DisableMatchers takes precedence so
+// matchers are not parsed, though invalid empty delimiters are still rejected
+// fatally during option validation.
 func DisableMatchers() DocumentOption {
 	return documentOptionFunc(func(c *config) {
 		c.DisableMatchers = true
@@ -171,9 +178,14 @@ func DisableMatchers() DocumentOption {
 }
 
 // WithDelimiters overrides the template matcher delimiters (default "{{" and
-// "}}") for a single document assertion. Both left and right must be non-empty.
-// Use this when an expected file contains literal {{...}} text alongside
-// dynamic matchers (for example, WithDelimiters("[[", "]]")).
+// "}}") for a single document assertion. Both left and right must be non-empty,
+// or the assertion fails fatally during option validation. Use this when an
+// expected file contains literal {{...}} text alongside dynamic matchers (for
+// example, WithDelimiters("[[", "]]")).
+//
+// When combined with [DisableMatchers], [DisableMatchers] takes precedence so
+// matchers are not parsed, though invalid empty delimiters are still rejected
+// fatally during option validation.
 func WithDelimiters(left, right string) DocumentOption {
 	return documentOptionFunc(func(c *config) {
 		if left == "" || right == "" {

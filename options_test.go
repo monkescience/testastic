@@ -557,6 +557,60 @@ func TestDisableMatchersAndWithDelimiters(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("DisableMatchers takes precedence over valid WithDelimiters", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an expected JSON file containing custom-delimited matcher syntax
+		path := filepath.Join(t.TempDir(), "expected.json")
+		writeTestFile(t, path, `{"value": "[[anyString]]"}`)
+
+		optionOrders := [][]testastic.DocumentOption{
+			{testastic.DisableMatchers(), testastic.WithDelimiters("[[", "]]")},
+			{testastic.WithDelimiters("[[", "]]"), testastic.DisableMatchers()},
+		}
+
+		for _, opts := range optionOrders {
+			// when: asserting both literal and non-literal actual values under each option order
+			testastic.AssertJSON(t, path, `{"value": "[[anyString]]"}`, opts...)
+
+			mt := &mockT{}
+			testastic.AssertJSON(mt, path, `{"value": "hello"}`, opts...)
+
+			// then: literal text matches and matcher syntax is not evaluated
+			if !mt.failed || mt.fatal {
+				t.Errorf("expected literal mismatch to fail non-fatally, got failed=%v fatal=%v", mt.failed, mt.fatal)
+			}
+		}
+	})
+
+	t.Run("DisableMatchers combined with empty WithDelimiters fails fatally", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an expected JSON file and both DisableMatchers and empty WithDelimiters
+		path := filepath.Join(t.TempDir(), "expected.json")
+		writeTestFile(t, path, `{"value": "literal"}`)
+
+		optionOrders := [][]testastic.DocumentOption{
+			{testastic.DisableMatchers(), testastic.WithDelimiters("", "")},
+			{testastic.WithDelimiters("", ""), testastic.DisableMatchers()},
+		}
+
+		for _, opts := range optionOrders {
+			// when: asserting with DisableMatchers and empty delimiters in either order
+			mt := &mockT{}
+			testastic.AssertJSON(mt, path, `{"value": "literal"}`, opts...)
+
+			// then: option validation rejects empty delimiters fatally
+			if !mt.fatal {
+				t.Error("expected empty delimiters with DisableMatchers to fail fatally")
+			}
+
+			if !strings.Contains(mt.message, "delimiters must not be empty") {
+				t.Errorf("expected empty delimiter error, got:\n%s", mt.message)
+			}
+		}
+	})
 }
 
 func TestHTMLPathOptionsAndIgnoreFieldsRestrictions(t *testing.T) {
