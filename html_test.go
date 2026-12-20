@@ -2134,3 +2134,326 @@ func TestAssertHTML_TopLevelCommentsWithoutDoctype(t *testing.T) {
 		}
 	})
 }
+
+func TestAssertHTML_NamespacedAttributes(t *testing.T) {
+	t.Parallel()
+
+	t.Run("changing href or xlink:href fails AssertHTML and RequireHTML with qualified diff", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected inline SVG with both href and xlink:href on the same <use> element
+		expectedFile := writeHTMLExpected(t, `<svg><use href="#a" xlink:href="#b"></use></svg>`)
+		sameActual := `<svg><use href="#a" xlink:href="#b"></use></svg>`
+		changedHref := `<svg><use href="#x" xlink:href="#b"></use></svg>`
+		changedXLinkHref := `<svg><use href="#a" xlink:href="#y"></use></svg>`
+
+		mtPass := &mockT{}
+		mtHrefAssert := &mockT{}
+		mtHrefRequire := &mockT{}
+		mtXLinkAssert := &mockT{}
+		mtXLinkRequire := &mockT{}
+
+		// when: asserting matching HTML and HTML with either href or xlink:href changed
+		testastic.AssertHTML(mtPass, expectedFile, sameActual)
+		testastic.AssertHTML(mtHrefAssert, expectedFile, changedHref)
+		testastic.RequireHTML(mtHrefRequire, expectedFile, changedHref)
+		testastic.AssertHTML(mtXLinkAssert, expectedFile, changedXLinkHref)
+		testastic.RequireHTML(mtXLinkRequire, expectedFile, changedXLinkHref)
+
+		// then: exact match passes and either attribute change fails with qualified attribute names in the diff
+		if mtPass.failed {
+			t.Errorf("expected identical SVG to pass, got:\n%s", mtPass.message)
+		}
+
+		if !mtHrefAssert.failed || mtHrefAssert.fatal {
+			t.Errorf("expected non-fatal AssertHTML failure on href change, got failed=%v fatal=%v",
+				mtHrefAssert.failed, mtHrefAssert.fatal)
+		}
+
+		if !strings.Contains(mtHrefAssert.message, `<use href="#a" xlink:href="#b"></use>`) ||
+			!strings.Contains(mtHrefAssert.message, `<use href="#x" xlink:href="#b"></use>`) {
+			t.Errorf("expected both href and xlink:href in href diff, got:\n%s", mtHrefAssert.message)
+		}
+
+		if !mtHrefRequire.failed || !mtHrefRequire.fatal {
+			t.Errorf("expected fatal RequireHTML failure on href change, got failed=%v fatal=%v",
+				mtHrefRequire.failed, mtHrefRequire.fatal)
+		}
+
+		if !mtXLinkAssert.failed || mtXLinkAssert.fatal {
+			t.Errorf("expected non-fatal AssertHTML failure on xlink:href change, got failed=%v fatal=%v",
+				mtXLinkAssert.failed, mtXLinkAssert.fatal)
+		}
+
+		if !strings.Contains(mtXLinkAssert.message, `<use href="#a" xlink:href="#b"></use>`) ||
+			!strings.Contains(mtXLinkAssert.message, `<use href="#a" xlink:href="#y"></use>`) {
+			t.Errorf("expected both href and xlink:href in xlink:href diff, got:\n%s", mtXLinkAssert.message)
+		}
+
+		if !mtXLinkRequire.failed || !mtXLinkRequire.fatal {
+			t.Errorf("expected fatal RequireHTML failure on xlink:href change, got failed=%v fatal=%v",
+				mtXLinkRequire.failed, mtXLinkRequire.fatal)
+		}
+	})
+
+	t.Run("IgnoreAttributes distinguishes namespaced and unnamespaced attributes", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected inline SVG with both href and xlink:href on <use>
+		expectedFile := writeHTMLExpected(t, `<svg><use href="#a" xlink:href="#b"></use></svg>`)
+		changedHref := `<svg><use href="#changed" xlink:href="#b"></use></svg>`
+		changedXLinkHref := `<svg><use href="#a" xlink:href="#changed"></use></svg>`
+
+		mtIgnoreXLinkPass := &mockT{}
+		mtIgnoreXLinkCatchHref := &mockT{}
+		mtIgnoreHrefPass := &mockT{}
+		mtIgnoreHrefCatchXLink := &mockT{}
+
+		// when: ignoring xlink:href or href globally with IgnoreAttributes
+		testastic.AssertHTML(mtIgnoreXLinkPass, expectedFile, changedXLinkHref, testastic.IgnoreAttributes("xlink:href"))
+		testastic.AssertHTML(mtIgnoreXLinkCatchHref, expectedFile, changedHref, testastic.IgnoreAttributes("xlink:href"))
+		testastic.AssertHTML(mtIgnoreHrefPass, expectedFile, changedHref, testastic.IgnoreAttributes("href"))
+		testastic.AssertHTML(mtIgnoreHrefCatchXLink, expectedFile, changedXLinkHref, testastic.IgnoreAttributes("href"))
+
+		// then: ignoring one attribute passes when only it changes and still catches changes to the other
+		if mtIgnoreXLinkPass.failed {
+			t.Errorf("expected IgnoreAttributes(xlink:href) to pass, got:\n%s", mtIgnoreXLinkPass.message)
+		}
+
+		if !mtIgnoreXLinkCatchHref.failed {
+			t.Error("expected IgnoreAttributes(xlink:href) to still catch href change")
+		}
+
+		if strings.Contains(mtIgnoreXLinkCatchHref.message, "xlink:href") ||
+			!strings.Contains(mtIgnoreXLinkCatchHref.message, `href="#changed"`) {
+			t.Errorf("expected diff to omit ignored xlink:href and show href, got:\n%s", mtIgnoreXLinkCatchHref.message)
+		}
+
+		if mtIgnoreHrefPass.failed {
+			t.Errorf("expected IgnoreAttributes(href) to pass, got:\n%s", mtIgnoreHrefPass.message)
+		}
+
+		if !mtIgnoreHrefCatchXLink.failed {
+			t.Error("expected IgnoreAttributes(href) to still catch xlink:href change")
+		}
+
+		if strings.Contains(mtIgnoreHrefCatchXLink.message, ` href=`) ||
+			!strings.Contains(mtIgnoreHrefCatchXLink.message, `xlink:href="#changed"`) {
+			t.Errorf("expected diff to omit ignored href and show xlink:href, got:\n%s", mtIgnoreHrefCatchXLink.message)
+		}
+	})
+
+	t.Run("IgnoreAttributeAt distinguishes namespaced and unnamespaced attributes", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected inline SVG with both href and xlink:href on <use>
+		expectedFile := writeHTMLExpected(t, `<svg><use href="#a" xlink:href="#b"></use></svg>`)
+		changedHref := `<svg><use href="#changed" xlink:href="#b"></use></svg>`
+		changedXLinkHref := `<svg><use href="#a" xlink:href="#changed"></use></svg>`
+
+		mtIgnoreHrefPass := &mockT{}
+		mtIgnoreHrefCatchXLink := &mockT{}
+		mtIgnoreXLinkPass := &mockT{}
+		mtIgnoreXLinkCatchHref := &mockT{}
+
+		// when: targeting href or xlink:href specifically with IgnoreAttributeAt
+		testastic.AssertHTML(
+			mtIgnoreHrefPass,
+			expectedFile,
+			changedHref,
+			testastic.IgnoreAttributeAt("html > body > svg > use@href"),
+		)
+		testastic.AssertHTML(
+			mtIgnoreHrefCatchXLink,
+			expectedFile,
+			changedXLinkHref,
+			testastic.IgnoreAttributeAt("html > body > svg > use@href"),
+		)
+		testastic.AssertHTML(
+			mtIgnoreXLinkPass,
+			expectedFile,
+			changedXLinkHref,
+			testastic.IgnoreAttributeAt("html > body > svg > use@xlink:href"),
+		)
+		testastic.AssertHTML(
+			mtIgnoreXLinkCatchHref,
+			expectedFile,
+			changedHref,
+			testastic.IgnoreAttributeAt("html > body > svg > use@xlink:href"),
+		)
+
+		// then: each path-scoped ignore applies only to the targeted attribute name
+		if mtIgnoreHrefPass.failed {
+			t.Errorf("expected IgnoreAttributeAt(...@href) to pass, got:\n%s", mtIgnoreHrefPass.message)
+		}
+
+		if !mtIgnoreHrefCatchXLink.failed {
+			t.Error("expected IgnoreAttributeAt(...@href) to still catch xlink:href change")
+		}
+
+		if strings.Contains(mtIgnoreHrefCatchXLink.message, ` href=`) ||
+			!strings.Contains(mtIgnoreHrefCatchXLink.message, `xlink:href="#changed"`) {
+			t.Errorf("expected diff to omit ignored href and show xlink:href, got:\n%s", mtIgnoreHrefCatchXLink.message)
+		}
+
+		if mtIgnoreXLinkPass.failed {
+			t.Errorf("expected IgnoreAttributeAt(...@xlink:href) to pass, got:\n%s", mtIgnoreXLinkPass.message)
+		}
+
+		if !mtIgnoreXLinkCatchHref.failed {
+			t.Error("expected IgnoreAttributeAt(...@xlink:href) to still catch href change")
+		}
+
+		if strings.Contains(mtIgnoreXLinkCatchHref.message, "xlink:href") ||
+			!strings.Contains(mtIgnoreXLinkCatchHref.message, `href="#changed"`) {
+			t.Errorf("expected diff to omit ignored xlink:href and show href, got:\n%s", mtIgnoreXLinkCatchHref.message)
+		}
+	})
+
+	t.Run("Update emits qualified attribute names and round-trips cleanly", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a missing golden path and an existing golden file with a matcher on xlink:href
+		createdFile := filepath.Join(t.TempDir(), "created-svg.html")
+		createdActual := `<svg xmlns:xlink="http://www.w3.org/1999/xlink"><use href="#a" xlink:href="#b"></use></svg>`
+
+		updatedFile := writeHTMLExpected(t, `<svg><use href="#old" xlink:href="#{{anyString}}"></use></svg>`)
+		updatedActual := `<svg><use href="#new" xlink:href="#icon"></use></svg>`
+
+		mtCreate := &mockT{}
+		mtUpdate := &mockT{}
+
+		// when: creating and updating both golden files in update mode
+		testastic.AssertHTML(mtCreate, createdFile, createdActual, testastic.Update())
+		testastic.AssertHTML(mtUpdate, updatedFile, updatedActual, testastic.Update())
+
+		// then: both files emit qualified attribute names and re-assert cleanly on subsequent runs
+		if mtCreate.failed {
+			t.Fatalf("expected golden creation to pass, got:\n%s", mtCreate.message)
+		}
+
+		if mtUpdate.failed {
+			t.Fatalf("expected golden update to pass, got:\n%s", mtUpdate.message)
+		}
+
+		createdBytes, err := os.ReadFile(createdFile)
+		if err != nil {
+			t.Fatalf("read created golden file: %v", err)
+		}
+
+		if !strings.Contains(string(createdBytes), `xmlns:xlink="http://www.w3.org/1999/xlink"`) ||
+			!strings.Contains(string(createdBytes), `<use href="#a" xlink:href="#b"></use>`) {
+			t.Errorf("expected created golden file to emit qualified attributes, got:\n%s", createdBytes)
+		}
+
+		updatedBytes, err := os.ReadFile(updatedFile)
+		if err != nil {
+			t.Fatalf("read updated golden file: %v", err)
+		}
+
+		if !strings.Contains(string(updatedBytes), `<use href="#new" xlink:href="#{{anyString}}"></use>`) {
+			t.Errorf("expected updated golden file to preserve xlink:href matcher and update href, got:\n%s", updatedBytes)
+		}
+
+		verifyCreated := &mockT{}
+		testastic.AssertHTML(verifyCreated, createdFile, createdActual)
+
+		if verifyCreated.failed {
+			t.Errorf("expected created golden file to round-trip, got:\n%s", verifyCreated.message)
+		}
+
+		verifyCreatedHrefDiff := &mockT{}
+		testastic.AssertHTML(
+			verifyCreatedHrefDiff,
+			createdFile,
+			`<svg xmlns:xlink="http://www.w3.org/1999/xlink"><use href="#other" xlink:href="#b"></use></svg>`,
+		)
+
+		if !verifyCreatedHrefDiff.failed {
+			t.Error("expected created golden file to catch href change after round-trip")
+		}
+
+		verifyUpdated := &mockT{}
+		testastic.AssertHTML(verifyUpdated, updatedFile, `<svg><use href="#new" xlink:href="#other"></use></svg>`)
+
+		if verifyUpdated.failed {
+			t.Errorf("expected updated golden file to round-trip with new xlink:href value, got:\n%s", verifyUpdated.message)
+		}
+	})
+
+	t.Run("preserves xml:lang alongside lang and xmlns:xlink in foreign content", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected inline SVG carrying xmlns:xlink, lang, and xml:lang in foreign content
+		expectedFile := writeHTMLExpected(
+			t,
+			`<svg xmlns:xlink="http://www.w3.org/1999/xlink"><text lang="en" xml:lang="fr">hello</text></svg>`,
+		)
+		sameActual := `<svg xmlns:xlink="http://www.w3.org/1999/xlink"><text lang="en" xml:lang="fr">hello</text></svg>`
+		changedLang := `<svg xmlns:xlink="http://www.w3.org/1999/xlink"><text lang="de" xml:lang="fr">hello</text></svg>`
+		changedXMLLang := `<svg xmlns:xlink="http://www.w3.org/1999/xlink"><text lang="en" xml:lang="es">hello</text></svg>`
+		changedXMLNS := `<svg xmlns:xlink="http://example.com/xlink"><text lang="en" xml:lang="fr">hello</text></svg>`
+
+		mtPass := &mockT{}
+		mtLangFail := &mockT{}
+		mtXMLLangFail := &mockT{}
+		mtXMLNSFail := &mockT{}
+		mtIgnoreXMLLangPass := &mockT{}
+		mtIgnoreXMLLangCatchLang := &mockT{}
+		mtIgnoreLangAtPass := &mockT{}
+		mtIgnoreLangAtCatchXMLLang := &mockT{}
+
+		// when: asserting matching, differing, and selectively ignored foreign-content attributes
+		testastic.AssertHTML(mtPass, expectedFile, sameActual)
+		testastic.AssertHTML(mtLangFail, expectedFile, changedLang)
+		testastic.AssertHTML(mtXMLLangFail, expectedFile, changedXMLLang)
+		testastic.AssertHTML(mtXMLNSFail, expectedFile, changedXMLNS)
+		testastic.AssertHTML(mtIgnoreXMLLangPass, expectedFile, changedXMLLang, testastic.IgnoreAttributes("xml:lang"))
+		testastic.AssertHTML(mtIgnoreXMLLangCatchLang, expectedFile, changedLang, testastic.IgnoreAttributes("xml:lang"))
+		testastic.AssertHTML(
+			mtIgnoreLangAtPass,
+			expectedFile,
+			changedLang,
+			testastic.IgnoreAttributeAt("html > body > svg > text@lang"),
+		)
+		testastic.AssertHTML(
+			mtIgnoreLangAtCatchXMLLang,
+			expectedFile,
+			changedXMLLang,
+			testastic.IgnoreAttributeAt("html > body > svg > text@lang"),
+		)
+
+		// then: each qualified attribute is compared and ignored independently
+		if mtPass.failed {
+			t.Errorf("expected identical foreign-content SVG to pass, got:\n%s", mtPass.message)
+		}
+
+		if !mtLangFail.failed || !strings.Contains(mtLangFail.message, `<text lang="de" xml:lang="fr">hello</text>`) {
+			t.Errorf("expected lang change to fail with both lang and xml:lang rendered, got:\n%s", mtLangFail.message)
+		}
+
+		if !mtXMLLangFail.failed || !strings.Contains(mtXMLLangFail.message, `<text lang="en" xml:lang="es">hello</text>`) {
+			t.Errorf("expected xml:lang change to fail with both lang and xml:lang rendered, got:\n%s", mtXMLLangFail.message)
+		}
+
+		if !mtXMLNSFail.failed || !strings.Contains(mtXMLNSFail.message, `xmlns:xlink="http://example.com/xlink"`) {
+			t.Errorf("expected xmlns:xlink change to fail with qualified name rendered, got:\n%s", mtXMLNSFail.message)
+		}
+
+		if mtIgnoreXMLLangPass.failed {
+			t.Errorf("expected IgnoreAttributes(xml:lang) to pass, got:\n%s", mtIgnoreXMLLangPass.message)
+		}
+
+		if !mtIgnoreXMLLangCatchLang.failed {
+			t.Error("expected IgnoreAttributes(xml:lang) to still catch lang change")
+		}
+
+		if mtIgnoreLangAtPass.failed {
+			t.Errorf("expected IgnoreAttributeAt(...@lang) to pass, got:\n%s", mtIgnoreLangAtPass.message)
+		}
+
+		if !mtIgnoreLangAtCatchXMLLang.failed {
+			t.Error("expected IgnoreAttributeAt(...@lang) to still catch xml:lang change")
+		}
+	})
+}

@@ -162,7 +162,7 @@ func parseActualHTMLBytes(data []byte) (*htmlNode, error) {
 
 // convertTohtmlNode converts an html.Node to an htmlNode tree.
 //
-//nolint:funlen,nilnil // DOM conversion handles each node type and ignores others with a nil node.
+//nolint:nilnil // DOM conversion ignores unsupported node types with a nil node.
 func convertTohtmlNode(n *html.Node, program *matcherProgram, parentPath string) (*htmlNode, error) {
 	if n == nil {
 		return nil, nil
@@ -170,36 +170,7 @@ func convertTohtmlNode(n *html.Node, program *matcherProgram, parentPath string)
 
 	switch n.Type { //nolint:exhaustive // Only handling relevant node types.
 	case html.ElementNode:
-		path := buildElementPath(parentPath, n.Data)
-		node := &htmlNode{
-			Type:       htmlElement,
-			Tag:        n.Data,
-			Path:       path,
-			Attributes: make(map[string]any),
-		}
-
-		for _, attr := range n.Attr {
-			resolved, err := resolveHTMLValue(attr.Val, program)
-			if err != nil {
-				return nil, err
-			}
-
-			node.Attributes[attr.Key] = resolved
-		}
-
-		childCounts := make(map[string]int)
-		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			child, err := convertChildTohtmlNode(c, program, path, childCounts)
-			if err != nil {
-				return nil, err
-			}
-
-			if child != nil {
-				node.Children = append(node.Children, child)
-			}
-		}
-
-		return node, nil
+		return convertElementTohtmlNode(n, program, buildElementPath(parentPath, n.Data))
 
 	case html.TextNode:
 		text := n.Data
@@ -240,6 +211,46 @@ func convertTohtmlNode(n *html.Node, program *matcherProgram, parentPath string)
 	default:
 		return nil, nil
 	}
+}
+
+func convertElementTohtmlNode(n *html.Node, program *matcherProgram, path string) (*htmlNode, error) {
+	node := &htmlNode{
+		Type:       htmlElement,
+		Tag:        n.Data,
+		Path:       path,
+		Attributes: make(map[string]any, len(n.Attr)),
+	}
+
+	for _, attr := range n.Attr {
+		resolved, err := resolveHTMLValue(attr.Val, program)
+		if err != nil {
+			return nil, err
+		}
+
+		node.Attributes[htmlAttrKey(attr)] = resolved
+	}
+
+	childCounts := make(map[string]int)
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		child, err := convertChildTohtmlNode(c, program, path, childCounts)
+		if err != nil {
+			return nil, err
+		}
+
+		if child != nil {
+			node.Children = append(node.Children, child)
+		}
+	}
+
+	return node, nil
+}
+
+func htmlAttrKey(attr html.Attribute) string {
+	if attr.Namespace != "" {
+		return attr.Namespace + ":" + attr.Key
+	}
+
+	return attr.Key
 }
 
 func convertDocumentTohtmlNode(n *html.Node, program *matcherProgram) (*htmlNode, error) {
@@ -297,36 +308,7 @@ func convertChildTohtmlNode(
 		index := childCounts[tag]
 		childCounts[tag]++
 
-		path := buildElementPathWithIndex(parentPath, tag, index)
-		node := &htmlNode{
-			Type:       htmlElement,
-			Tag:        tag,
-			Path:       path,
-			Attributes: make(map[string]any),
-		}
-
-		for _, attr := range n.Attr {
-			resolved, err := resolveHTMLValue(attr.Val, program)
-			if err != nil {
-				return nil, err
-			}
-
-			node.Attributes[attr.Key] = resolved
-		}
-
-		nestedCounts := make(map[string]int)
-		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			child, err := convertChildTohtmlNode(c, program, path, nestedCounts)
-			if err != nil {
-				return nil, err
-			}
-
-			if child != nil {
-				node.Children = append(node.Children, child)
-			}
-		}
-
-		return node, nil
+		return convertElementTohtmlNode(n, program, buildElementPathWithIndex(parentPath, tag, index))
 	}
 
 	return convertTohtmlNode(n, program, parentPath)
