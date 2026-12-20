@@ -539,3 +539,144 @@ func TestMatcherProgramMalformedQuotedArguments(t *testing.T) {
 		}
 	})
 }
+
+func TestMatcherSourceSitesNonOverlappingSpans(t *testing.T) {
+	t.Parallel()
+
+	type wantSite struct {
+		start      int
+		end        int
+		expression string
+	}
+
+	tests := []struct {
+		name       string
+		source     string
+		openDelim  string
+		closeDelim string
+		want       []wantSite
+	}{
+		{
+			name:   "adjacent overlapping whole-quoted directives",
+			source: `{"a": "{{anyString}}"{{anyString}}"}`,
+			want: []wantSite{
+				{start: 6, end: 21, expression: "anyString"},
+				{start: 21, end: 34, expression: "anyString"},
+			},
+		},
+		{
+			name:   "repeated adjacent directives sharing quotes",
+			source: `{"a": "{{anyString}}"{{anyString}}"{{anyString}}"}`,
+			want: []wantSite{
+				{start: 6, end: 21, expression: "anyString"},
+				{start: 21, end: 34, expression: "anyString"},
+				{start: 34, end: 49, expression: "anyString"},
+			},
+		},
+		{
+			name:   "back-to-back whole-quoted directives",
+			source: `{"a": "{{anyString}}""{{anyInt}}"}`,
+			want: []wantSite{
+				{start: 6, end: 21, expression: "anyString"},
+				{start: 21, end: 33, expression: "anyInt"},
+			},
+		},
+		{
+			name:   "back-to-back whole-quoted followed by shared-quote directive",
+			source: `{"a": "{{anyString}}""{{anyString}}"{{anyString}}"}`,
+			want: []wantSite{
+				{start: 6, end: 21, expression: "anyString"},
+				{start: 21, end: 36, expression: "anyString"},
+				{start: 36, end: 49, expression: "anyString"},
+			},
+		},
+		{
+			name:       "custom quote delimiters with absorbed closing quote before next open delimiter",
+			source:     `{"a": ""{{anyString}}""{{anyString}}""}`,
+			openDelim:  `"{{`,
+			closeDelim: `}}"`,
+			want: []wantSite{
+				{start: 6, end: 23, expression: "anyString"},
+			},
+		},
+		{
+			name:       "custom quote delimiters adjacent after absorbed closing quote",
+			source:     `{"a": ""{{anyString}}"""{{anyString}}""}`,
+			openDelim:  `"{{`,
+			closeDelim: `}}"`,
+			want: []wantSite{
+				{start: 6, end: 23, expression: "anyString"},
+				{start: 23, end: 38, expression: "anyString"},
+			},
+		},
+		{
+			name:       "single quote custom delimiters adjacent",
+			source:     `"""anyString""anyString"""`,
+			openDelim:  `"`,
+			closeDelim: `"`,
+			want: []wantSite{
+				{start: 0, end: 2, expression: ""},
+				{start: 2, end: 13, expression: "anyString"},
+				{start: 13, end: 24, expression: "anyString"},
+				{start: 24, end: 26, expression: ""},
+			},
+		},
+		{
+			name:       "quote-containing open delimiter preceded by unclosed delimiter preserves whole-quoted JSON",
+			source:     `{"a":":"anyInt!!"}`,
+			openDelim:  `:"`,
+			closeDelim: `!!`,
+			want: []wantSite{
+				{start: 5, end: 17, expression: "anyInt"},
+			},
+		},
+		{
+			name:   "valid whole-quoted and embedded matchers",
+			source: `{"a":"{{anyString}}","b":"pre{{anyInt}}{{anyBool}}post"}`,
+			want: []wantSite{
+				{start: 5, end: 20, expression: "anyString"},
+				{start: 29, end: 39, expression: "anyInt"},
+				{start: 39, end: 50, expression: "anyBool"},
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			// given: a source string and whole-quote JSON scanning rules
+			rules := matcherSourceRules{
+				includeWholeQuotes:       true,
+				unclosedBacktickConsumes: true,
+				openDelim:                test.openDelim,
+				closeDelim:               test.closeDelim,
+			}
+
+			// when: scanning the source for matcher sites
+			sites := matcherSourceSites(test.source, rules, rawMatcherPlaceholder)
+
+			// then: emitted spans are strictly monotonic, non-overlapping, and match expected bounds
+			if len(sites) != len(test.want) {
+				t.Fatalf("site count = %d (%+v), want %d (%+v)", len(sites), sites, len(test.want), test.want)
+			}
+
+			for i, site := range sites {
+				if site.start < 0 || site.start >= site.end || site.end > len(test.source) {
+					t.Fatalf("site[%d] has invalid bounds [%d:%d] for len %d", i, site.start, site.end, len(test.source))
+				}
+
+				if i > 0 && sites[i-1].end > site.start {
+					t.Fatalf("site[%d] [%d:%d] overlaps site[%d] [%d:%d]",
+						i, site.start, site.end, i-1, sites[i-1].start, sites[i-1].end)
+				}
+
+				want := test.want[i]
+				if site.start != want.start || site.end != want.end || site.expression != want.expression {
+					t.Fatalf("site[%d] = {start:%d end:%d expr:%q}, want {start:%d end:%d expr:%q}",
+						i, site.start, site.end, site.expression, want.start, want.end, want.expression)
+				}
+			}
+		})
+	}
+}

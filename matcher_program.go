@@ -287,6 +287,8 @@ func matcherSourceSites(
 	var sites []matcherSourceSite
 
 	cursor := 0
+	lastEnd := 0
+
 	for cursor < len(source) {
 		relativeStart := strings.Index(source[cursor:], openDelim)
 		if relativeStart < 0 {
@@ -310,7 +312,7 @@ func matcherSourceSites(
 		start := directiveStart
 		end := directiveEnd
 
-		if rules.includeWholeQuotes && matcherDirectiveIsWholeQuotedValue(source, start, end) {
+		if rules.includeWholeQuotes && matcherDirectiveIsWholeQuotedValue(source, lastEnd, start, end) {
 			start--
 			end++
 		}
@@ -326,7 +328,8 @@ func matcherSourceSites(
 			column:      column,
 			replacement: replacement,
 		})
-		cursor = directiveEnd
+		cursor = end
+		lastEnd = end
 	}
 
 	return sites
@@ -449,8 +452,8 @@ func precedingBackslashes(source string, index int) int {
 	return count
 }
 
-func matcherDirectiveIsWholeQuotedValue(source string, start, end int) bool {
-	if start == 0 || end >= len(source) || source[start-1] != '"' || source[end] != '"' {
+func matcherDirectiveIsWholeQuotedValue(source string, minStart, start, end int) bool {
+	if start <= minStart || end >= len(source) || source[start-1] != '"' || source[end] != '"' {
 		return false
 	}
 

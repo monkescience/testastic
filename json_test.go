@@ -679,3 +679,74 @@ func TestAssertJSONUnorderedNumericRepresentations(t *testing.T) {
 		})
 	}
 }
+
+func TestAssertJSON_OverlappingQuotedMatchersFailWithoutPanic(t *testing.T) {
+	t.Parallel()
+
+	const malformed = `{"a": "{{anyString}}"{{anyString}}"}`
+
+	t.Run("AssertJSON reports fatal parse error", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an expected JSON file with adjacent overlapping quoted matcher directives
+		expectedFile := filepath.Join(t.TempDir(), "malformed.json")
+		writeTestFile(t, expectedFile, malformed)
+
+		mt := &mockT{}
+
+		// when: asserting JSON against the malformed expected file
+		assertNoPanic(t, func() {
+			testastic.AssertJSON(mt, expectedFile, `{"a": "value"}`)
+		})
+
+		// then: AssertJSON fails fatally with a JSON parse error and does not panic
+		if !mt.fatal {
+			t.Fatalf("expected fatal parse error, got failed=%v fatal=%v message=%q", mt.failed, mt.fatal, mt.message)
+		}
+
+		if !strings.Contains(mt.message, "failed to parse expected file as JSON") {
+			t.Errorf("expected JSON parse error message, got: %s", mt.message)
+		}
+	})
+
+	t.Run("RequireJSON reports fatal parse error", func(t *testing.T) {
+		t.Parallel()
+
+		// given: an expected JSON file with adjacent overlapping quoted matcher directives
+		expectedFile := filepath.Join(t.TempDir(), "malformed.json")
+		writeTestFile(t, expectedFile, malformed)
+
+		mt := &mockT{}
+
+		// when: requiring JSON against the malformed expected file
+		assertNoPanic(t, func() {
+			testastic.RequireJSON(mt, expectedFile, `{"a": "value"}`)
+		})
+
+		// then: RequireJSON fails fatally with a JSON parse error and does not panic
+		if !mt.fatal {
+			t.Fatalf("expected fatal parse error, got failed=%v fatal=%v message=%q", mt.failed, mt.fatal, mt.message)
+		}
+
+		if !strings.Contains(mt.message, "failed to parse expected file as JSON") {
+			t.Errorf("expected JSON parse error message, got: %s", mt.message)
+		}
+	})
+
+	t.Run("valid matchers and quote-containing delimiters continue to parse", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected JSON files using whole-quoted, embedded, and quote-containing custom delimiters
+		dir := t.TempDir()
+		standardFile := filepath.Join(dir, "standard.json")
+		writeTestFile(t, standardFile, `{"whole":"{{anyInt}}","embedded":"{{anyString}}{{anyInt}}"}`)
+
+		quotedDelimFile := filepath.Join(dir, "quoted_delim.json")
+		writeTestFile(t, quotedDelimFile, `{"count":":"anyInt!!"}`)
+
+		// when: asserting matching JSON values against both expected files
+		// then: both assertions pass without error
+		testastic.AssertJSON(t, standardFile, `{"whole":42,"embedded":"abc123"}`)
+		testastic.AssertJSON(t, quotedDelimFile, `{"count":42}`, testastic.WithDelimiters(`:"`, `!!`))
+	})
+}
