@@ -452,10 +452,11 @@ func anyURL() Matcher {
 }
 
 // MatcherFactory creates a [Matcher] from arguments extracted from a template expression.
-// The args parameter contains everything after the matcher name in the template.
+// The args parameter contains everything after the matcher name in the template,
+// with leading and trailing horizontal whitespace (ASCII spaces and tabs) trimmed.
 //
 // For {{myMatcher}}, args is an empty string.
-// For {{myMatcher foo bar}}, args is "foo bar".
+// For {{myMatcher foo bar}} or {{myMatcher   foo bar}}, args is "foo bar".
 //
 // Return an error if the arguments are invalid. The error will be wrapped
 // and reported during template parsing.
@@ -487,16 +488,25 @@ func validateMatcherRegistration(name string, factory MatcherFactory) error {
 	return nil
 }
 
+func splitMatcherExpression(expr string) (string, string) {
+	index := strings.IndexAny(expr, " \t")
+	if index < 0 {
+		return expr, ""
+	}
+
+	return expr[:index], strings.TrimLeft(expr[index+1:], " \t")
+}
+
 // parseMatcher creates a Matcher from a template expression.
 // The expression is the content between the opening and closing delimiters.
 // Built-in matchers are always resolved first, followed by scoped matchers
 // registered with [WithMatcher].
 func parseMatcher(expr string, scoped map[string]MatcherFactory) (Matcher, error) {
-	if m, handled, err := parseBuiltinMatcher(expr); handled {
+	name, args := splitMatcherExpression(expr)
+
+	if m, handled, err := parseBuiltinMatcher(expr, name, args); handled {
 		return m, err
 	}
-
-	name, args, _ := strings.Cut(expr, " ")
 
 	factory, ok := scoped[name]
 	if !ok {
@@ -515,7 +525,18 @@ func parseMatcher(expr string, scoped map[string]MatcherFactory) (Matcher, error
 	return m, nil
 }
 
-func parseBuiltinMatcher(expr string) (Matcher, bool, error) {
+func parseBuiltinMatcher(expr, name, args string) (Matcher, bool, error) {
+	switch name {
+	case "regex":
+		m, err := parseRegexMatcher(expr, args)
+
+		return m, true, err
+	case "oneOf":
+		m, err := parseOneOfMatcher(expr, args)
+
+		return m, true, err
+	}
+
 	switch expr {
 	case "anyString":
 		return anyString(), true, nil
@@ -535,30 +556,12 @@ func parseBuiltinMatcher(expr string) (Matcher, bool, error) {
 		return anyDateTime(), true, nil
 	case "anyURL":
 		return anyURL(), true, nil
-	case "regex":
-		return nil, true, fmt.Errorf("invalid regex matcher %q: %w", expr, errInvalidRegexSyntax)
-	case "oneOf":
-		return nil, true, fmt.Errorf("invalid oneOf matcher %q: %w", expr, errInvalidOneOfSyntax)
-	}
-
-	if strings.HasPrefix(expr, "regex ") {
-		m, err := parseRegexMatcher(expr)
-
-		return m, true, err
-	}
-
-	if strings.HasPrefix(expr, "oneOf ") {
-		m, err := parseOneOfMatcher(expr)
-
-		return m, true, err
 	}
 
 	return nil, false, nil
 }
 
-func parseRegexMatcher(expr string) (Matcher, error) {
-	arg := expr[len("regex "):]
-
+func parseRegexMatcher(expr, arg string) (Matcher, error) {
 	pattern, ok := extractBacktickArgValue(arg)
 	if ok {
 		return regex(pattern)
@@ -572,8 +575,8 @@ func parseRegexMatcher(expr string) (Matcher, error) {
 	return nil, fmt.Errorf("invalid regex matcher %q: %w", expr, errInvalidRegexSyntax)
 }
 
-func parseOneOfMatcher(expr string) (Matcher, error) {
-	values, ok := extractQuotedArgs(expr[len("oneOf "):])
+func parseOneOfMatcher(expr, arg string) (Matcher, error) {
+	values, ok := extractQuotedArgs(arg)
 	if ok {
 		return oneOf(values...), nil
 	}

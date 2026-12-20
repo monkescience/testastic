@@ -45,7 +45,7 @@ func (jsonMatcherPreparer) prepare(source string, opts matcherCompileOptions) (p
 
 		if wholeQuoted || embedded[index] {
 			sites[index].original = decodeJSONStringLiteral(sites[index].original)
-			sites[index].expression = decodeJSONStringLiteral(sites[index].expression)
+			sites[index].expression = strings.Trim(decodeJSONStringLiteral(sites[index].expression), " \t")
 		}
 	}
 

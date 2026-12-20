@@ -434,8 +434,12 @@ func TestParseMatcher_BareRegexAndOneOfReturnSyntaxErrors(t *testing.T) {
 	}{
 		{name: "bare regex", expr: "regex", target: errInvalidRegexSyntax},
 		{name: "regex with trailing space", expr: "regex ", target: errInvalidRegexSyntax},
+		{name: "regex with trailing tab", expr: "regex\t", target: errInvalidRegexSyntax},
+		{name: "regex with trailing mixed whitespace", expr: "regex \t ", target: errInvalidRegexSyntax},
 		{name: "bare oneOf", expr: "oneOf", target: errInvalidOneOfSyntax},
 		{name: "oneOf with trailing space", expr: "oneOf ", target: errInvalidOneOfSyntax},
+		{name: "oneOf with trailing tab", expr: "oneOf\t", target: errInvalidOneOfSyntax},
+		{name: "oneOf with trailing mixed whitespace", expr: "oneOf \t ", target: errInvalidOneOfSyntax},
 	}
 
 	for _, tc := range tests {

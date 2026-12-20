@@ -1331,3 +1331,261 @@ func TestOneOfMatcherTypeSemantics(t *testing.T) {
 		}
 	})
 }
+
+func TestMatcherExpressionHorizontalWhitespace(t *testing.T) {
+	t.Parallel()
+
+	t.Run("custom matcher trims leading and trailing horizontal whitespace", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			name     string
+			expr     string
+			wantArgs string
+		}{
+			{name: "tab separator", expr: "{{custom\tfoo}}", wantArgs: "foo"},
+			{name: "multiple spaces", expr: "{{custom   foo}}", wantArgs: "foo"},
+			{name: "mixed spaces and tabs", expr: "{{custom \t foo}}", wantArgs: "foo"},
+			{name: "trailing tab stripped", expr: "{{custom\tfoo\t}}", wantArgs: "foo"},
+			{name: "no whitespace", expr: "{{custom}}", wantArgs: ""},
+			{name: "internal tab preserved", expr: "{{custom\tfoo\tbar}}", wantArgs: "foo\tbar"},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				// given: expected files across formats using horizontal whitespace in a custom matcher expression
+				dir := t.TempDir()
+				filePath := filepath.Join(dir, "expected.txt")
+				yamlPath := filepath.Join(dir, "expected.yaml")
+				htmlPath := filepath.Join(dir, "expected.html")
+				jsonPath := filepath.Join(dir, "expected.json")
+
+				writeTestFile(t, filePath, tc.expr+"\n")
+				writeTestFile(t, yamlPath, "val: "+tc.expr+"\n")
+				writeTestFile(t, htmlPath, "<p>"+tc.expr+"</p>")
+				writeTestFile(t, jsonPath, `{"val": `+mustMarshalJSONString(t, tc.expr)+`}`)
+
+				var gotArgs []string
+
+				opt := testastic.WithMatcher("custom", func(args string) (testastic.Matcher, error) {
+					gotArgs = append(gotArgs, args)
+
+					return localStringMatcher{name: "custom", prefix: args}, nil
+				})
+
+				// when: asserting matching values across file, YAML, HTML, and JSON
+				testastic.AssertFile(t, filePath, tc.wantArgs+"-ok\n", opt)
+				testastic.AssertYAML(t, yamlPath, "val: "+mustMarshalJSONString(t, tc.wantArgs+"-ok")+"\n", opt)
+				testastic.AssertHTML(t, htmlPath, "<p>"+tc.wantArgs+"-ok</p>", opt, testastic.PreserveWhitespace())
+				testastic.AssertJSON(t, jsonPath, `{"val": `+mustMarshalJSONString(t, tc.wantArgs+"-ok")+`}`, opt)
+
+				// then: every format invokes the factory with the trimmed argument string
+				if len(gotArgs) != 4 {
+					t.Fatalf("got %d factory invocations, want 4", len(gotArgs))
+				}
+
+				for i, got := range gotArgs {
+					if got != tc.wantArgs {
+						t.Errorf("format %d: factory args = %q, want %q", i, got, tc.wantArgs)
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("regex matcher accepts tab and multiple space separators", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			name     string
+			expr     string
+			match    string
+			mismatch string
+		}{
+			{
+				name:     "tab with backtick pattern",
+				expr:     "{{regex\t`^\\d+$`}}",
+				match:    "12345",
+				mismatch: "abc",
+			},
+			{
+				name:     "multiple spaces with double-quoted pattern",
+				expr:     `{{regex   "^[a-z]+$"}}`,
+				match:    "hello",
+				mismatch: "123",
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				// given: expected files using flexible horizontal whitespace in a regex matcher
+				dir := t.TempDir()
+				filePath := filepath.Join(dir, "expected.txt")
+				yamlPath := filepath.Join(dir, "expected.yaml")
+				htmlPath := filepath.Join(dir, "expected.html")
+				jsonPath := filepath.Join(dir, "expected.json")
+
+				writeTestFile(t, filePath, tc.expr+"\n")
+				writeTestFile(t, yamlPath, "val: "+tc.expr+"\n")
+				writeTestFile(t, htmlPath, "<p>"+tc.expr+"</p>")
+				writeTestFile(t, jsonPath, `{"val": `+mustMarshalJSONString(t, tc.expr)+`}`)
+
+				// when: asserting matching values across all formats
+				// then: every assertion passes
+				testastic.AssertFile(t, filePath, tc.match+"\n")
+				testastic.AssertYAML(t, yamlPath, "val: "+mustMarshalJSONString(t, tc.match)+"\n")
+				testastic.AssertHTML(t, htmlPath, "<p>"+tc.match+"</p>")
+				testastic.AssertJSON(t, jsonPath, `{"val": `+mustMarshalJSONString(t, tc.match)+`}`)
+
+				// when: asserting non-matching values
+				// then: every format fails nonfatally
+				for _, run := range []struct {
+					format string
+					assert func(mt *mockT)
+				}{
+					{format: "file", assert: func(mt *mockT) { testastic.AssertFile(mt, filePath, tc.mismatch+"\n") }},
+					{format: "yaml", assert: func(mt *mockT) {
+						testastic.AssertYAML(mt, yamlPath, "val: "+mustMarshalJSONString(t, tc.mismatch)+"\n")
+					}},
+					{format: "html", assert: func(mt *mockT) { testastic.AssertHTML(mt, htmlPath, "<p>"+tc.mismatch+"</p>") }},
+					{format: "json", assert: func(mt *mockT) {
+						testastic.AssertJSON(mt, jsonPath, `{"val": `+mustMarshalJSONString(t, tc.mismatch)+`}`)
+					}},
+				} {
+					mt := &mockT{}
+					run.assert(mt)
+
+					if !mt.failed || mt.fatal {
+						t.Errorf("%s mismatch: got failed=%v fatal=%v, want failed=true fatal=false",
+							run.format, mt.failed, mt.fatal)
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("oneOf matcher accepts tab and multiple space separators", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			name string
+			expr string
+		}{
+			{name: "tab separator", expr: "{{oneOf\t\"a\" \"b\"}}"},
+			{name: "multiple spaces", expr: `{{oneOf  "a" "b"}}`},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				// given: expected files using flexible horizontal whitespace in a oneOf matcher
+				dir := t.TempDir()
+				filePath := filepath.Join(dir, "expected.txt")
+				yamlPath := filepath.Join(dir, "expected.yaml")
+				htmlPath := filepath.Join(dir, "expected.html")
+				jsonPath := filepath.Join(dir, "expected.json")
+
+				writeTestFile(t, filePath, tc.expr+"\n")
+				writeTestFile(t, yamlPath, "val: "+tc.expr+"\n")
+				writeTestFile(t, htmlPath, "<p>"+tc.expr+"</p>")
+				writeTestFile(t, jsonPath, `{"val": `+mustMarshalJSONString(t, tc.expr)+`}`)
+
+				// when: asserting matching values across all formats
+				// then: every assertion passes
+				testastic.AssertFile(t, filePath, "a\n")
+				testastic.AssertFile(t, filePath, "b\n")
+				testastic.AssertYAML(t, yamlPath, "val: a\n")
+				testastic.AssertYAML(t, yamlPath, "val: b\n")
+				testastic.AssertHTML(t, htmlPath, "<p>a</p>")
+				testastic.AssertHTML(t, htmlPath, "<p>b</p>")
+				testastic.AssertJSON(t, jsonPath, `{"val": "a"}`)
+				testastic.AssertJSON(t, jsonPath, `{"val": "b"}`)
+
+				// when: asserting a non-matching value
+				// then: every format fails nonfatally
+				for _, run := range []struct {
+					format string
+					assert func(mt *mockT)
+				}{
+					{format: "file", assert: func(mt *mockT) { testastic.AssertFile(mt, filePath, "c\n") }},
+					{format: "yaml", assert: func(mt *mockT) { testastic.AssertYAML(mt, yamlPath, "val: c\n") }},
+					{format: "html", assert: func(mt *mockT) { testastic.AssertHTML(mt, htmlPath, "<p>c</p>") }},
+					{format: "json", assert: func(mt *mockT) { testastic.AssertJSON(mt, jsonPath, `{"val": "c"}`) }},
+				} {
+					mt := &mockT{}
+					run.assert(mt)
+
+					if !mt.failed || mt.fatal {
+						t.Errorf("%s mismatch: got failed=%v fatal=%v, want failed=true fatal=false",
+							run.format, mt.failed, mt.fatal)
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("bare regex and oneOf with trailing tabs return syntax errors", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			name    string
+			expr    string
+			wantErr string
+		}{
+			{name: "regex with tab", expr: "{{regex\t}}", wantErr: "invalid regex syntax"},
+			{name: "regex with mixed whitespace", expr: "{{regex \t }}", wantErr: "invalid regex syntax"},
+			{name: "oneOf with tab", expr: "{{oneOf\t}}", wantErr: "invalid oneOf syntax"},
+			{name: "oneOf with mixed whitespace", expr: "{{oneOf \t }}", wantErr: "invalid oneOf syntax"},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				// given: expected files containing bare regex or oneOf matchers with trailing horizontal whitespace
+				dir := t.TempDir()
+				filePath := filepath.Join(dir, "expected.txt")
+				yamlPath := filepath.Join(dir, "expected.yaml")
+				htmlPath := filepath.Join(dir, "expected.html")
+				jsonPath := filepath.Join(dir, "expected.json")
+
+				writeTestFile(t, filePath, tc.expr+"\n")
+				writeTestFile(t, yamlPath, "val: "+tc.expr+"\n")
+				writeTestFile(t, htmlPath, "<p>"+tc.expr+"</p>")
+				writeTestFile(t, jsonPath, `{"val": `+mustMarshalJSONString(t, tc.expr)+`}`)
+
+				// when: asserting against each expected file
+				// then: every format fails fatally with the syntax error rather than unknown matcher
+				for _, run := range []struct {
+					format string
+					assert func(mt *mockT)
+				}{
+					{format: "file", assert: func(mt *mockT) { testastic.AssertFile(mt, filePath, "abc\n") }},
+					{format: "yaml", assert: func(mt *mockT) { testastic.AssertYAML(mt, yamlPath, "val: abc\n") }},
+					{format: "html", assert: func(mt *mockT) { testastic.AssertHTML(mt, htmlPath, "<p>abc</p>") }},
+					{format: "json", assert: func(mt *mockT) { testastic.AssertJSON(mt, jsonPath, `{"val": "abc"}`) }},
+				} {
+					mt := &mockT{}
+					run.assert(mt)
+
+					if !mt.fatal {
+						t.Errorf("%s: expected fatal syntax error", run.format)
+					}
+
+					if !strings.Contains(mt.message, tc.wantErr) {
+						t.Errorf("%s: expected %q in error, got:\n%s", run.format, tc.wantErr, mt.message)
+					}
+
+					if strings.Contains(mt.message, "unknown matcher") {
+						t.Errorf("%s: did not expect unknown matcher error, got:\n%s", run.format, mt.message)
+					}
+				}
+			})
+		}
+	})
+}
