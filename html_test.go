@@ -1837,3 +1837,300 @@ func TestAssertHTML_DiagnosticDiffOmitsMatchedMatchersAndIgnoredNodes(t *testing
 		}
 	})
 }
+
+func TestAssertHTML_TopLevelCommentsWithoutDoctype(t *testing.T) {
+	t.Parallel()
+
+	t.Run("leading top-level comment mismatch fails by default and passes when ignored", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected HTML with a leading top-level comment and no doctype
+		expectedFile := writeHTMLExpected(t, `<!-- expected header --><div>hi</div>`)
+		actual := `<!-- actual header --><div>hi</div>`
+
+		mtAssert := &mockT{}
+		mtRequire := &mockT{}
+		mtIgnored := &mockT{}
+
+		// when: asserting with AssertHTML, RequireHTML, and with IgnoreHTMLComments enabled
+		testastic.AssertHTML(mtAssert, expectedFile, actual)
+		testastic.RequireHTML(mtRequire, expectedFile, actual)
+		testastic.AssertHTML(mtIgnored, expectedFile, actual, testastic.IgnoreHTMLComments())
+
+		// then: default assertions fail with comment diff and IgnoreHTMLComments passes
+		if !mtAssert.failed || mtAssert.fatal {
+			t.Errorf("expected non-fatal AssertHTML failure, got failed=%v fatal=%v", mtAssert.failed, mtAssert.fatal)
+		}
+
+		if !strings.Contains(mtAssert.message, "<!-- expected header -->") ||
+			!strings.Contains(mtAssert.message, "<!-- actual header -->") {
+			t.Errorf("expected leading comment diff in message, got:\n%s", mtAssert.message)
+		}
+
+		if !mtRequire.failed || !mtRequire.fatal {
+			t.Errorf("expected fatal RequireHTML failure, got failed=%v fatal=%v", mtRequire.failed, mtRequire.fatal)
+		}
+
+		if mtIgnored.failed {
+			t.Errorf("expected IgnoreHTMLComments to pass, got:\n%s", mtIgnored.message)
+		}
+	})
+
+	t.Run("trailing top-level comment mismatch fails by default and passes when ignored", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected HTML with a trailing top-level comment after </html> and no doctype
+		expectedFile := writeHTMLExpected(t, `<html><body><div>hi</div></body></html><!-- expected footer -->`)
+		actual := `<html><body><div>hi</div></body></html><!-- actual footer -->`
+
+		mtAssert := &mockT{}
+		mtRequire := &mockT{}
+		mtIgnored := &mockT{}
+
+		// when: asserting with AssertHTML, RequireHTML, and with IgnoreHTMLComments enabled
+		testastic.AssertHTML(mtAssert, expectedFile, actual)
+		testastic.RequireHTML(mtRequire, expectedFile, actual)
+		testastic.AssertHTML(mtIgnored, expectedFile, actual, testastic.IgnoreHTMLComments())
+
+		// then: default assertions fail with comment diff and IgnoreHTMLComments passes
+		if !mtAssert.failed || mtAssert.fatal {
+			t.Errorf("expected non-fatal AssertHTML failure, got failed=%v fatal=%v", mtAssert.failed, mtAssert.fatal)
+		}
+
+		if !strings.Contains(mtAssert.message, "<!-- expected footer -->") ||
+			!strings.Contains(mtAssert.message, "<!-- actual footer -->") {
+			t.Errorf("expected trailing comment diff in message, got:\n%s", mtAssert.message)
+		}
+
+		if !mtRequire.failed || !mtRequire.fatal {
+			t.Errorf("expected fatal RequireHTML failure, got failed=%v fatal=%v", mtRequire.failed, mtRequire.fatal)
+		}
+
+		if mtIgnored.failed {
+			t.Errorf("expected IgnoreHTMLComments to pass, got:\n%s", mtIgnored.message)
+		}
+	})
+
+	t.Run("one-sided top-level comment fails by default and passes with IgnoreHTMLComments", func(t *testing.T) {
+		t.Parallel()
+
+		// given: pairs where only expected or only actual has a top-level comment without doctype
+		expectedWithComment := writeHTMLExpected(t, `<!-- banner --><div>hi</div>`)
+		expectedWithoutComment := writeHTMLExpected(t, `<div>hi</div>`)
+
+		mtMissingComment := &mockT{}
+		mtExtraComment := &mockT{}
+		mtMissingIgnored := &mockT{}
+		mtExtraIgnored := &mockT{}
+
+		// when: comparing with default options and with IgnoreHTMLComments
+		testastic.AssertHTML(mtMissingComment, expectedWithComment, `<div>hi</div>`)
+		testastic.AssertHTML(mtExtraComment, expectedWithoutComment, `<!-- banner --><div>hi</div>`)
+		testastic.AssertHTML(mtMissingIgnored, expectedWithComment, `<div>hi</div>`, testastic.IgnoreHTMLComments())
+		testastic.AssertHTML(
+			mtExtraIgnored,
+			expectedWithoutComment,
+			`<!-- banner --><div>hi</div>`,
+			testastic.IgnoreHTMLComments(),
+		)
+
+		// then: default comparisons fail while IgnoreHTMLComments passes in both directions
+		if !mtMissingComment.failed {
+			t.Error("expected missing top-level comment to fail by default")
+		}
+
+		if !mtExtraComment.failed {
+			t.Error("expected extra top-level comment to fail by default")
+		}
+
+		if mtMissingIgnored.failed {
+			t.Errorf("expected IgnoreHTMLComments to ignore missing top-level comment, got:\n%s", mtMissingIgnored.message)
+		}
+
+		if mtExtraIgnored.failed {
+			t.Errorf("expected IgnoreHTMLComments to ignore extra top-level comment, got:\n%s", mtExtraIgnored.message)
+		}
+	})
+
+	t.Run("top-level comment with doctype passes when ignored", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected HTML with a doctype and leading comment
+		expectedFile := writeHTMLExpected(t, `<!DOCTYPE html><!-- expected --><html><body><div>hi</div></body></html>`)
+		actual := `<!DOCTYPE html><html><body><div>hi</div></body></html>`
+
+		mtDefault := &mockT{}
+		mtIgnored := &mockT{}
+
+		// when: comparing with and without IgnoreHTMLComments
+		testastic.AssertHTML(mtDefault, expectedFile, actual)
+		testastic.AssertHTML(mtIgnored, expectedFile, actual, testastic.IgnoreHTMLComments())
+
+		// then: default fails on the comment difference and IgnoreHTMLComments passes
+		if !mtDefault.failed {
+			t.Error("expected doctype document comment difference to fail by default")
+		}
+
+		if mtIgnored.failed {
+			t.Errorf("expected IgnoreHTMLComments to pass on doctype document, got:\n%s", mtIgnored.message)
+		}
+	})
+
+	t.Run("top-level comment matcher passes on match and fails on mismatch", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected HTML with standalone and embedded matchers in top-level comments
+		standaloneFile := writeHTMLExpected(t, `<!-- {{anyInt}} --><div>hi</div>`)
+		embeddedFile := writeHTMLExpected(
+			t,
+			`<!-- build {{anyInt}} --><html><body><div>hi</div></body></html><!-- {{anyInt}} -->`,
+		)
+
+		mtStandalonePass := &mockT{}
+		mtStandaloneFail := &mockT{}
+		mtEmbeddedPass := &mockT{}
+		mtEmbeddedFail := &mockT{}
+
+		// when: asserting matching and mismatching comment values
+		testastic.AssertHTML(mtStandalonePass, standaloneFile, `<!-- 42 --><div>hi</div>`)
+		testastic.AssertHTML(mtStandaloneFail, standaloneFile, `<!-- not-an-int --><div>hi</div>`)
+		testastic.AssertHTML(
+			mtEmbeddedPass,
+			embeddedFile,
+			`<!-- build 7 --><html><body><div>hi</div></body></html><!-- 99 -->`,
+		)
+		testastic.AssertHTML(
+			mtEmbeddedFail,
+			embeddedFile,
+			`<!-- build 7 --><html><body><div>hi</div></body></html><!-- nope -->`,
+		)
+
+		// then: matching values pass and mismatching values fail
+		if mtStandalonePass.failed {
+			t.Errorf("expected standalone comment matcher to pass, got:\n%s", mtStandalonePass.message)
+		}
+
+		if !mtStandaloneFail.failed {
+			t.Error("expected standalone comment matcher mismatch to fail")
+		}
+
+		if mtEmbeddedPass.failed {
+			t.Errorf("expected embedded and trailing comment matchers to pass, got:\n%s", mtEmbeddedPass.message)
+		}
+
+		if !mtEmbeddedFail.failed {
+			t.Error("expected trailing comment matcher mismatch to fail")
+		}
+	})
+
+	t.Run("golden creation and update round-trip top-level comments without doctype", func(t *testing.T) {
+		t.Parallel()
+
+		// given: a missing golden path and an existing golden file with a top-level comment matcher
+		createdFile := filepath.Join(t.TempDir(), "created-comments.html")
+		createdActual := `<!-- leading --><html><body><div>created</div></body></html><!-- trailing -->`
+
+		updatedFile := writeHTMLExpected(
+			t,
+			`<!-- build {{anyInt}} --><html><body><div>old</div></body></html><!-- old trailing -->`,
+		)
+		updatedActual := `<!-- build 42 --><html><body><div>new</div></body></html><!-- new trailing -->`
+
+		mtCreate := &mockT{}
+		mtUpdate := &mockT{}
+
+		// when: creating and updating both golden files in update mode
+		testastic.AssertHTML(mtCreate, createdFile, createdActual, testastic.Update())
+		testastic.AssertHTML(mtUpdate, updatedFile, updatedActual, testastic.Update())
+
+		// then: both files preserve top-level comments on disk and round-trip cleanly
+		if mtCreate.failed {
+			t.Fatalf("expected golden creation to pass, got:\n%s", mtCreate.message)
+		}
+
+		if mtUpdate.failed {
+			t.Fatalf("expected golden update to pass, got:\n%s", mtUpdate.message)
+		}
+
+		createdBytes, err := os.ReadFile(createdFile)
+		if err != nil {
+			t.Fatalf("read created golden file: %v", err)
+		}
+
+		if !strings.Contains(string(createdBytes), "<!-- leading -->") ||
+			!strings.Contains(string(createdBytes), "<!-- trailing -->") {
+			t.Errorf("expected created golden file to preserve top-level comments, got:\n%s", createdBytes)
+		}
+
+		updatedBytes, err := os.ReadFile(updatedFile)
+		if err != nil {
+			t.Fatalf("read updated golden file: %v", err)
+		}
+
+		if !strings.Contains(string(updatedBytes), "<!-- build {{anyInt}} -->") ||
+			!strings.Contains(string(updatedBytes), "<!-- new trailing -->") ||
+			!strings.Contains(string(updatedBytes), "<div>new</div>") {
+			t.Errorf("expected updated golden file to preserve matcher and trailing comment, got:\n%s", updatedBytes)
+		}
+
+		verifyCreated := &mockT{}
+		testastic.AssertHTML(verifyCreated, createdFile, createdActual)
+
+		if verifyCreated.failed {
+			t.Errorf("expected created golden file to round-trip, got:\n%s", verifyCreated.message)
+		}
+
+		verifyUpdated := &mockT{}
+		testastic.AssertHTML(
+			verifyUpdated,
+			updatedFile,
+			`<!-- build 99 --><html><body><div>new</div></body></html><!-- new trailing -->`,
+		)
+
+		if verifyUpdated.failed {
+			t.Errorf("expected updated golden file to round-trip with new matcher value, got:\n%s", verifyUpdated.message)
+		}
+	})
+
+	t.Run("path-scoped options still match inside documents with top-level comments", func(t *testing.T) {
+		t.Parallel()
+
+		// given: expected HTML with leading and trailing top-level comments and path-targeted differences
+		expectedFile := writeHTMLExpected(
+			t,
+			`<!-- header -->`+
+				`<html><body>`+
+				`<div data-id="expected">`+
+				`<span>expected</span>`+
+				`<ul><li>one</li><li>two</li></ul>`+
+				`</div>`+
+				`</body></html>`+
+				`<!-- footer -->`,
+		)
+		actual := `<!-- header -->` +
+			`<html><body>` +
+			`<div data-id="actual">` +
+			`<span>actual</span>` +
+			`<ul><li>two</li><li>one</li></ul>` +
+			`</div>` +
+			`</body></html>` +
+			`<!-- footer -->`
+
+		mt := &mockT{}
+
+		// when: asserting with IgnoreElementAt, IgnoreAttributeAt, and IgnoreChildOrderAt
+		testastic.AssertHTML(
+			mt,
+			expectedFile,
+			actual,
+			testastic.IgnoreElementAt("html > body > div > span"),
+			testastic.IgnoreAttributeAt("html > body > div@data-id"),
+			testastic.IgnoreChildOrderAt("html > body > div > ul"),
+		)
+
+		// then: all three path-scoped options match through the document wrapper
+		if mt.failed {
+			t.Errorf("expected path-scoped options to match with top-level comments, got:\n%s", mt.message)
+		}
+	})
+}

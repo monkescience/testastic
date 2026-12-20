@@ -50,10 +50,40 @@ type htmlDiagnostic struct {
 }
 
 func compareHTMLTree(expected, actual *htmlNode, cfg *config) htmlComparison {
+	expected, actual = alignHTMLDocumentRoots(expected, actual)
 	c := htmlComparison{expected: expected, actual: actual, config: cfg}
 	c.differences = compareHTMLWithTrace(expected, actual, cfg, &c.trace)
 
 	return c
+}
+
+func alignHTMLDocumentRoots(expected, actual *htmlNode) (*htmlNode, *htmlNode) {
+	if expected == nil || actual == nil {
+		return expected, actual
+	}
+
+	if isHTMLDocumentNode(expected) == isHTMLDocumentNode(actual) {
+		return expected, actual
+	}
+
+	return wrapHTMLDocument(expected), wrapHTMLDocument(actual)
+}
+
+func isHTMLDocumentNode(node *htmlNode) bool {
+	return node != nil && node.Type == htmlElement && node.Tag == htmlDocumentTag
+}
+
+func wrapHTMLDocument(node *htmlNode) *htmlNode {
+	if node == nil || isHTMLDocumentNode(node) {
+		return node
+	}
+
+	return &htmlNode{
+		Type:     htmlElement,
+		Tag:      htmlDocumentTag,
+		Path:     "",
+		Children: []*htmlNode{node},
+	}
 }
 
 func compareHTMLWithTrace(expected, actual *htmlNode, cfg *config, trace *htmlTrace) []htmlDifference {
@@ -586,7 +616,7 @@ func compareHTMLCommentMatcher(m Matcher, actual *htmlNode, path string, trace *
 		return nil
 	}
 
-	actComment := getString(actual.Text)
+	actComment := htmlActualComment(actual, m)
 	matched := matchStringMatcher(m, actComment)
 	recordTextMatch(trace, matched)
 
@@ -635,6 +665,15 @@ func htmlActualText(node *htmlNode, cfg *config) string {
 	}
 
 	return text
+}
+
+func htmlActualComment(node *htmlNode, m Matcher) string {
+	comment := getString(node.Text)
+	if _, isEmbedded := unwrapMatcher(m).(*embeddedMatcher); isEmbedded {
+		return comment
+	}
+
+	return strings.TrimSpace(comment)
 }
 
 func formatAttrValue(v any) string {

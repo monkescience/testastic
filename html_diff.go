@@ -303,7 +303,7 @@ func diagnosticHTMLCommentNodes(expected, actual *htmlNode, trace htmlTrace) (*h
 
 		matched := trace.textMatched
 		if !trace.textMatcherChecked {
-			matched = matchStringMatcher(m, getString(actual.Text))
+			matched = matchStringMatcher(m, htmlActualComment(actual, m))
 		}
 
 		if matched {

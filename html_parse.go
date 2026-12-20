@@ -162,7 +162,7 @@ func parseActualHTMLBytes(data []byte) (*htmlNode, error) {
 
 // convertTohtmlNode converts an html.Node to an htmlNode tree.
 //
-//nolint:gocognit,funlen,nilnil // DOM conversion ignores node types with a nil node.
+//nolint:funlen,nilnil // DOM conversion handles each node type and ignores others with a nil node.
 func convertTohtmlNode(n *html.Node, program *matcherProgram, parentPath string) (*htmlNode, error) {
 	if n == nil {
 		return nil, nil
@@ -235,59 +235,51 @@ func convertTohtmlNode(n *html.Node, program *matcherProgram, parentPath string)
 		}, nil
 
 	case html.DocumentNode:
-		// For document nodes, find the root element
-		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			if c.Type == html.ElementNode {
-				return convertTohtmlNode(c, program, parentPath)
-			}
-
-			if c.Type != html.DoctypeNode {
-				continue
-			}
-
-			// Create a wrapper that includes both doctype and root element
-			root := &htmlNode{
-				Type: htmlElement,
-				Tag:  htmlDocumentTag,
-				Path: "",
-			}
-
-			for child := n.FirstChild; child != nil; child = child.NextSibling {
-				childNode, err := convertTohtmlNode(child, program, "")
-				if err != nil {
-					return nil, err
-				}
-
-				if childNode != nil {
-					root.Children = append(root.Children, childNode)
-				}
-			}
-
-			return root, nil
-		}
-		// No root element found, wrap children
-		root := &htmlNode{
-			Type: htmlElement,
-			Tag:  htmlDocumentTag,
-			Path: "",
-		}
-
-		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			child, err := convertTohtmlNode(c, program, "")
-			if err != nil {
-				return nil, err
-			}
-
-			if child != nil {
-				root.Children = append(root.Children, child)
-			}
-		}
-
-		return root, nil
+		return convertDocumentTohtmlNode(n, program)
 
 	default:
 		return nil, nil
 	}
+}
+
+func convertDocumentTohtmlNode(n *html.Node, program *matcherProgram) (*htmlNode, error) {
+	var firstElement *html.Node
+
+	needsWrapper := false
+
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		switch c.Type { //nolint:exhaustive // Only doctype, comment, and element children affect document wrapping.
+		case html.DoctypeNode, html.CommentNode:
+			needsWrapper = true
+		case html.ElementNode:
+			if firstElement == nil {
+				firstElement = c
+			}
+		}
+	}
+
+	if !needsWrapper && firstElement != nil {
+		return convertTohtmlNode(firstElement, program, "")
+	}
+
+	root := &htmlNode{
+		Type: htmlElement,
+		Tag:  htmlDocumentTag,
+		Path: "",
+	}
+
+	for child := n.FirstChild; child != nil; child = child.NextSibling {
+		childNode, err := convertTohtmlNode(child, program, "")
+		if err != nil {
+			return nil, err
+		}
+
+		if childNode != nil {
+			root.Children = append(root.Children, childNode)
+		}
+	}
+
+	return root, nil
 }
 
 // convertChildTohtmlNode handles child node conversion with proper path indexing.

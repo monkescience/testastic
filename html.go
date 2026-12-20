@@ -152,7 +152,7 @@ func restoreHTMLMatchers(expected, actual *htmlNode, path string, cfg *config) *
 
 	case htmlComment:
 		if m, ok := expected.Text.(Matcher); ok {
-			if isIgnore(m) || matchStringMatcher(m, getString(actual.Text)) {
+			if isIgnore(m) || matchStringMatcher(m, htmlActualComment(actual, m)) {
 				cloned := *actual
 				cloned.Text = m
 
