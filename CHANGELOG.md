@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.8.2](https://github.com/monkescience/testastic/compare/v0.8.1...v0.8.2) (2026-12-25)
+
+### Bug Fixes
+
+- **binary:** honor run timeouts when stdin is blocked ([8d68117](https://github.com/monkescience/testastic/commit/8d68117fa115e52b4297718c371b724542d22cdc))
+
 ## [v0.8.1](https://github.com/monkescience/testastic/compare/v0.8.0...v0.8.1) (2026-12-20)
 
 ### Features
